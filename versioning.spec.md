@@ -133,10 +133,11 @@ channel.
 ## Between pushes
 
 The build service can only build what is pushed. While a developer has edits that
-are not pushed, packaged members that depend on an edited member run as they were
-built before the edit, and the workspace is **provisional**. After the push, those
-members can be requested at the new polycommit and are then built against the
-change.
+are not pushed, the workspace is **provisional**: packaged members that depend on an
+edited member were built before the edit, and now run against the edited code. A
+change can therefore compile in the workspace and still break a packaged member,
+which only a build of that member shows. After the push, those members can be
+requested at the new polycommit and are then built against the change.
 
 ## How a version is assigned
 

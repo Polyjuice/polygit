@@ -118,13 +118,18 @@ This is the invariant the rest exists to protect, so it is stated exactly.
   depends on a member held as source uses that source.
 - **Third-party packages resolve identically in every mix.** They come from the set
   the polycommit records, never from what a developer's machine happens to choose.
+- **Node and the browser resolve alike.** No bundler is involved. A generated
+  import map gives every package the same dependencies in a browser that it has in
+  Node.
 - **What is delivered is always made of built packages,** never of a developer's
   working folder.
 
 The guarantee holds for a pushed polycommit and a clean working tree. While a
 developer has edits that are not pushed, the workspace is **provisional**: packaged
-members that depend on the edited member still run as they were built before the
-edit. Once the edit is pushed, those members can be built against it on request.
+members that depend on the edited member were built before the edit. They now run
+against the edited code without having been compiled or tested against it, so a
+change can compile locally and still break them. Once the edit is pushed, those
+members can be built against it on request.
 The build service and CI are the only places where a change is built and tested
 against members the developer cannot see.
 
@@ -221,6 +226,11 @@ same change that breaks compatibility, not before it.
     repositories.
   - It keeps copies of the third-party packages it has served, so the recorded
     ones stay installable.
+- **burpanet** carries what pgit and the build service say to each other. The build
+  service is a burpanet host, and pgit sends it requests. It is what we use between
+  processes and machines everywhere else.
+- **TypeScript's own build mode** compiles the members held as source: one run over
+  all of them, in dependency order, redoing only what a change touches.
 
 ## Withheld source stays withheld
 
@@ -390,5 +400,6 @@ to each other, never to the main checkout.
 - `versioning.spec.md`: building on demand, content identity, how versions are
   assigned, publishing and releases.
 - `channels.spec.md`: the hot and cold tips, what CI does, and pull, push and merge.
-- `workspace-root.spec.md`: what pgit generates so that every mix installs the same.
+- `workspace-root.spec.md`: what pgit generates so that every mix installs, builds
+  and resolves the same.
 - `protection.idea.md`: opt-in minification and obfuscation of a member's package.

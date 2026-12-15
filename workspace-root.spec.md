@@ -2,8 +2,9 @@
 
 The detail behind two lines of `polygit.idea.md`: "one copy of each internal
 package" and "third-party packages resolve identically in every mix". It says what
-pgit writes at the root of a workspace so that pnpm installs the same thing
-whichever members are held as source.
+pgit writes at the root of a workspace so that pnpm installs the same thing,
+TypeScript builds the same files and a browser resolves the same imports, whichever
+members are held as source.
 
 ## Why the root is generated
 
@@ -69,7 +70,8 @@ Paths are relative to the workspace root, so a workspace can be moved.
   version of the same package.
 - **A workspace installs only the part it needs.** A pin for a dependent that is not
   present does nothing. A member held as source brings what it needs to build. A
-  packaged member brings only what it needs to run.
+  packaged member brings only what it needs to run. Of packages that differ per
+  platform, the record covers every platform and a workspace installs its own.
 - **The members stay untouched.** A member's own `package.json` names packages and
   ranges, never paths. Only the generated root knows where anything is.
 
@@ -95,6 +97,78 @@ A name that is never looked up cannot be answered by the wrong registry.
 A difference is an error and not a warning. The pins are what make the install
 right; the check is what makes a wrong one loud.
 
+## What pgit generates for TypeScript
+
+A member has only its own `tsconfig.json`. It names no other member: no `paths` and
+no project references. With that file alone the build service builds the member,
+against the packages of the members it depends on.
+
+In a workspace, pgit generates one TypeScript project for each member held as
+source, outside the member:
+
+```json
+{
+  "extends": "../../a/tsconfig.json",
+  "compilerOptions": { "tsBuildInfoFile": "./a.tsbuildinfo" },
+  "references": [{ "path": "./c.json" }]
+}
+```
+
+- **It extends the member's own configuration,** so the member is compiled exactly
+  as the build service compiles it.
+- **It adds the one thing only the workspace knows:** which of the member's
+  dependencies are also held as source. Those become project references.
+- **It keeps the compiler's bookkeeping out of the member's checkout.**
+
+A project that references all of these lets one `tsc -b` build every member held as
+source, in dependency order, and rebuild only what a change touches. Without the
+references a member cannot be compiled before the members it depends on.
+
+The compiler is a tool of the workspace root. Its exact version is part of the
+toolchain coordinate, and it is installed only where a member is held as source.
+
+**Building from source gives the files of the package.** The compiler finds every
+other member through `node_modules`, where the pins have put it. It reads a
+dependency through its declaration files only, and those are the same whether the
+dependency is a checkout or a package. So a member builds to identical files in
+every mix, and to the files that are in its package.
+
+## What pgit generates for the browser
+
+No bundler is involved. The workspace root is served as static files, and a
+generated import map tells the browser where each bare import leads.
+
+```json
+{
+  "imports": { "@poly/a": "/a/.dist/index.js" },
+  "scopes": {
+    "/a/": {
+      "@poly/b": "/node_modules/.pnpm/@poly+b@…/node_modules/@poly/b/.dist/index.js",
+      "nanoid": "/node_modules/.pnpm/nanoid@5.0.7/node_modules/nanoid/index.browser.js"
+    },
+    "/node_modules/.pnpm/@poly+b@…/node_modules/@poly/b/": {
+      "@poly/c": "/c/.dist/index.js",
+      "nanoid": "/node_modules/.pnpm/nanoid@5.0.9/node_modules/nanoid/index.browser.js"
+    }
+  }
+}
+```
+
+- **One scope per package.** A package's directory is mapped to where each of its
+  dependencies really is. Two packages can so get different versions of one name,
+  as they do in Node.
+- **Real paths only.** A file is reachable under one URL, so the browser loads one
+  copy of it. A path through a symbolic link would be a second URL and a second
+  copy.
+- **Read from what is installed,** after the install, so the map cannot disagree
+  with it.
+- **A package's `exports` are followed with the conditions a browser asks with,**
+  so a package's browser build is chosen where it has one.
+- **The top level maps the members,** so a page can import any of them.
+
+The result is that Node and the browser resolve every import to the same package,
+in every mix.
+
 ## When a member's dependencies change
 
 A change to a member's dependencies is resolved in the workspace of the developer
@@ -115,3 +189,16 @@ polycommit together with the change.
   registry, and a name that is looked up can be answered by the wrong one.
 - **Paths in a member's own `package.json`.** They would fix one workspace layout
   into a repository that must also install on its own.
+- **`paths` in a `tsconfig.json`,** in the member or generated. In the member they
+  are paths to other repositories again. Generated, they would be a second
+  description of where each package is, beside `node_modules`, and the compiler
+  could then disagree with Node. The pins already put every package where both
+  look.
+- **Project references in the member's own `tsconfig.json`.** They name a
+  neighbouring checkout that another developer does not have.
+- **An export condition that points at a member's source files.** A package would
+  then have to carry its source, which is exactly what is withheld.
+- **An import map with one entry per name.** It cannot give two dependents
+  different versions of the same package.
+- **Import map entries that go through `node_modules` links.** The same file would
+  be loaded twice, under two URLs.
