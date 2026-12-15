@@ -1,0 +1,24 @@
+{
+  "name": "@poly/a",
+  "version": "2.0.0",
+  "description": "Prototype member that depends on @poly/b, @poly/c and third-party packages",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./.dist/index.d.ts",
+      "default": "./.dist/index.js"
+    }
+  },
+  "files": [
+    ".dist/**/*.js",
+    ".dist/**/*.d.ts"
+  ],
+  "dependencies": {
+    "@poly/b": "^0.4.0",
+    "@poly/c": "^1.2.0",
+    "nanoid": "^5.0.0"
+  },
+  "devDependencies": {
+    "kleur": "^4.0.0"
+  }
+}

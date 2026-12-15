@@ -1,0 +1,21 @@
+{
+  "about": "What the polycommit records about third-party packages: for every dependent, the exact version each of its dependencies resolves to. The versions are deliberately not the newest that the declared ranges allow, as if resolved some time ago. Two members get different versions of nanoid on purpose. The compiler is a tool of the workspace root, installed only where a member is held as source.",
+  "members": {
+    "@poly/a": {
+      "dependencies": { "nanoid": "5.0.7" },
+      "devDependencies": { "kleur": "4.1.4" }
+    },
+    "@poly/b": {
+      "dependencies": { "nanoid": "5.0.9" }
+    },
+    "@poly/c": {
+      "dependencies": { "p-limit": "4.0.0" }
+    }
+  },
+  "tools": {
+    "typescript": "7.0.2"
+  },
+  "packages": {
+    "yocto-queue": "1.1.1"
+  }
+}

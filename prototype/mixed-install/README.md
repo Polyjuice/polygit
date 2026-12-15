@@ -2,7 +2,8 @@
 
 This prototype answers one question: can pnpm install the same thing in every
 workspace, whichever members are held as source? The design is in
-`workspace-root.spec.md`.
+`workspace-root.spec.md`. The code that generates a workspace is in
+`../lib/polyrepo.mjs`, shared with `../typescript-and-import-maps/`.
 
 ## Run it
 
@@ -51,10 +52,9 @@ it runs two controls that remove pins to show that the pins are what do the work
 
 ## What it does not cover
 
-- Members that need a build step, such as TypeScript compiled with project
-  references across members held as source.
-- Import maps for browsers.
-- Peer dependencies, optional and platform-specific dependencies, and packages with
-  install scripts or command-line entry points.
+- Members that need a build step, import maps for browsers, and platform-specific
+  packages. Those are covered by `../typescript-and-import-maps/`.
+- Peer dependencies, and packages with install scripts or command-line entry
+  points.
 - How the third-party record is produced. Here it is written by hand.
 - The build service and the registry. A folder of tarballs stands in for both.
