@@ -47,8 +47,9 @@ The reasons it is not a default:
 ## The same output every time
 
 A build that was dropped from the cache must come out identical when it is built
-again, and `pgit verify` rebuilds a package to compare it with the recorded
-checksum. So protection has to give the same output for the same input, every time.
+again, and `pgit verify` rebuilds a package to compare its content with the
+recorded digest. So protection has to give the same output for the same input,
+every time.
 
 - The protection tools, their exact versions and their settings are part of the
   polycommit's toolchain coordinate.

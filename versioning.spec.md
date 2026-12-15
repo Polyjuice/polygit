@@ -41,7 +41,8 @@ Once for the whole polycommit:
 - The **toolchain coordinate**: the exact versions of Node, the package manager, the
   compiler, each protection tool with its settings, and pgit.
 - The **third-party set**: every third-party package that any member needs to run or
-  to build, each with its exact version and checksum.
+  to build, each with its exact version and checksum, and for every dependent the
+  version that each of its dependencies resolves to. See `workspace-root.spec.md`.
 
 Two polycommits with the same member commits and different compilers are different
 builds, and the record says so.
@@ -105,10 +106,16 @@ requests for the same build wait for one build.
 **The build record** holds the inputs, the digest, the version and the tarball
 checksum. It is written once and kept for good. It is small.
 
+**One tarball per version.** The same content packed by two versions of a tool can
+differ in bytes, although its digest is the same. So when a build gives a digest
+that already has a version, the new tarball is thrown away and the existing one
+stands. A version has one tarball and one checksum.
+
 **The cache** holds the artifacts and has a size limit. The least recently used are
-dropped first. A dropped artifact is built again when someone next asks, and the
-rebuild must give the recorded digest and checksum. If it does not, the service
-refuses to serve it and reports the mismatch.
+dropped first. A dropped artifact is built again when someone next asks, from the
+inputs of the build that first produced it. The rebuild must give the recorded
+digest and checksum. If it does not, the service refuses to serve it and reports
+the mismatch.
 
 **A build that fails** is recorded as failed, with its inputs. This includes a
 member whose own commit did not change but which no longer builds against a changed
@@ -260,7 +267,8 @@ The third-party set is the same for every mix of source and package. A workspace
 installs the part of it that it needs, at exactly the recorded versions: a packaged
 member brings its runtime dependencies, and a source member also brings what it
 needs to build. Changing which members are held as source never changes what a
-third-party name resolves to.
+dependent gets for a third-party name. How a workspace is made to install exactly
+this is in `workspace-root.spec.md`.
 
 A change to the third-party set or to the toolchain coordinate is a new polycommit
 like any other change. It changes the inputs of the members it touches, and they

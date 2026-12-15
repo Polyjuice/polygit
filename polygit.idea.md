@@ -59,7 +59,7 @@ A polycommit records:
 - the exact commit of each member, and the branch a developer lands on there;
 - the toolchain: Node, the package manager, the compiler, the protection tools, and
   pgit itself;
-- the exact set of third-party packages.
+- the exact third-party packages, and which version of each every dependent gets.
 
 That is everything needed to build every member. The commit is the only exact
 coordinate. A branch moves, so it says where a developer continues working and is
@@ -108,8 +108,8 @@ This is the invariant the rest exists to protect, so it is stated exactly.
 - **An artifact depends only on recorded things:** the member's commit, the
   toolchain, and the artifacts of the packages it depends on. The build service
   builds it once. Anyone holding that member's source can build it again and get the
-  same bytes. `pgit verify` does exactly that and compares with the recorded
-  checksum.
+  same content. `pgit verify` does exactly that and compares the content digest
+  with the recorded one.
 - **Running from source differs only in form.** A member that has opted in to
   protection (see `protection.idea.md`) is protected in its package and plain when
   run from source. Its behaviour is the same.
@@ -190,6 +190,37 @@ one known toolchain.
 pgit is also the package tooling, despite its name. It reads and writes
 `package.json`, generates the workspace root, drives the package manager, and raises
 a member's version. There is no second tool to keep in step with it.
+
+Who may do what follows from what each act changes.
+
+- **Raising a version** is an ordinary commit in the member. Whoever may commit
+  there may do it.
+- **Publishing a member** is for that member's owners.
+- **Releasing** is for a small named group, because a release names a combination
+  for good, on everyone's behalf.
+
+The build service does the publishing, so it is also what checks the permission.
+
+A release publishes whatever the cold tip holds. A member's declared version
+therefore has to be right for what is on the branch: a new major is raised in the
+same change that breaks compatibility, not before it.
+
+## What it is built on
+
+- **pnpm** is the package manager that pgit drives.
+  - It keeps each file once on disk and links it into place, so a further
+    workspace, worktree set or preview costs almost nothing.
+  - A member can only import what its own `package.json` declares. An undeclared
+    import fails in the workspace, not later for whoever installs the package.
+  - Its overrides can pin any dependency of any dependent, which is what the
+    generated workspace root needs. See `workspace-root.spec.md`.
+- **Verdaccio**, self-hosted beside the build service, is the registry.
+  - A server is needed for the build service anyway.
+  - The registry holds only stable versions, so it stays small.
+  - Its access rules go by package name and user group, and know nothing about
+    repositories.
+  - It keeps copies of the third-party packages it has served, so the recorded
+    ones stay installable.
 
 ## Withheld source stays withheld
 
@@ -342,18 +373,22 @@ to each other, never to the main checkout.
   second origin would be a second copy of every repository, to say what two tips in
   the meta-repository say.
 
+- **One committed lockfile for all workspaces.** A lockfile says which packages are
+  local, so every mix of source and package has its own. The polycommit records the
+  resolutions, and each workspace's root is generated from them.
+- **npm as the package manager.** It copies every package into every workspace, and
+  its flat `node_modules` lets a member import what it never declared.
+- **A registry where reading a package follows access to its repository.** Withheld
+  source depends on the two being separate.
+
 ## Open questions
 
 - **Whether CI reverts a push that broke a branch,** or only says which one it was.
-- **Who may publish and release.**
-- **Which registry.** It must grant read access per package, separately from
-  repository access.
-- **Which package manager pgit drives, npm or pnpm.** The registry is the same for
-  both.
 
 ## See also
 
 - `versioning.spec.md`: building on demand, content identity, how versions are
   assigned, publishing and releases.
 - `channels.spec.md`: the hot and cold tips, what CI does, and pull, push and merge.
+- `workspace-root.spec.md`: what pgit generates so that every mix installs the same.
 - `protection.idea.md`: opt-in minification and obfuscation of a member's package.
