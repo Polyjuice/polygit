@@ -1,158 +1,303 @@
-# Polygit — a set of repositories used as one
+# Polygit: many repositories used as one
 
-Polygit lets a collection of separate git repositories be developed, versioned and
-built as if they were a single monorepo, without merging them and without giving
-everyone every repository. The unit of truth is the **polycommit**: a commit in a
-small meta-repository (`.polygit/`) that records, for every member, exactly enough
-to reconstruct the whole workspace and build it the same way twice.
+Polygit lets a set of separate git repositories be developed, versioned and built as
+if they were one monorepo. The repositories stay separate, and nobody needs the
+source of all of them.
 
-## Why not an actual monorepo
+Two words name its two sides.
 
-The members are not one thing. Some are standalone products — burpanet, inkslinger,
-rescriber — as loosely coupled to each other as React is to the rest of Facebook.
-They have their own release cadence, their own outside users, their own history. A
-real monorepo would force one version and one history on all of them and hand every
-developer the entire source. Polygit keeps the repositories independent and lets a
-developer hold source for some and consume the rest as published packages, while
-still getting a single, coherent, reproducible workspace.
+- A **polyrepo** is the shared thing: the member repositories together with a small
+  meta-repository that records how they fit together. It has branches, a main line
+  and releases, and it is the same for everyone.
+- A **workspace** is one copy of a polyrepo on one machine: a folder that holds the
+  meta-repository's checkout (`.polygit/`), the members held as source, and the
+  other members as installed packages. A workspace is to a polyrepo what a clone is
+  to a git repository.
 
-## The polycommit binds four things per member
+Everything rests on one record. A **polycommit** is a commit in the meta-repository
+that names the exact commit of every member repository. Everything a build depends
+on is recorded there, so the package for any member at any polycommit is well
+defined before anyone has built it. A build service builds it the first time someone
+needs it. Every member can therefore be held in two ways, as source or as a package,
+and a workspace builds to the same result whichever way each member is held.
 
-A polycommit is a snapshot, versioned with full git history in `.polygit/`. For each
-member it records:
+## Why not one real monorepo
 
-- the **commit** — what source mode checks out;
-- the **published version** — what package mode installs;
-- the **integrity** — the checksum proving the two describe the same bytes;
-- and, once per polycommit, the **toolchain and root lockfile** — Node, the
-  compiler, the obfuscators, and the exact third-party dependency set.
+- There are about a hundred repositories. Some are standalone products (burpanet,
+  inkslinger, rescriber), as loosely coupled to the rest as React is to Facebook.
+  They have their own users, their own release rhythm and their own version numbers.
+- Most developers do not have the source of every repository. Source is withheld to
+  prevent theft. Typically 5 to 40 of the hundred are missing for a given developer,
+  who must still build and run everything. Every developer can install every
+  package; not every developer can clone every repository.
 
-The commit is the only *exact* coordinate. Branches move, so they are recorded for
-humans to land on, never as the thing a build resolves to.
+A monorepo gives everyone all the source, under one history and one version. Git
+submodules and manifest tools (Google's `repo`, `west`, gitgrip) pin or drive many
+repositories at once, but none of them can let a package stand in for a repository
+that is absent.
 
-## Two materializations, one result
+## What it has to deliver
 
-A member can be present two ways:
+1. **Exact checkout.** Every member at a recorded commit, so a build can be repeated
+   without picking up anything unintended.
+2. **A private npm registry** that holds the official versions.
+3. **With or without source.** Each internal dependency resolves either to a
+   checked-out repository or to a package.
+4. **The same result** whichever way each member is held.
+5. **Fast.** Code runs straight from source. Nothing is published first.
+6. **One step** to clone, pull or push across all repositories.
+7. **New members arrive by themselves** on the next clone or pull.
+8. **No waste.** Nothing is built, published or stored unless someone needs it.
 
-- **Source mode** — the git repository is checked out, linked into the workspace,
-  and built locally. This is the fast path: edit, build incrementally, run, with
-  nothing published.
-- **Package mode** — the member is installed from the private registry at the
-  version the polycommit records. No source is present.
+## The polycommit
 
-The defining invariant is that these are two projections of the *same* polycommit
-and produce the **same build**. A developer typically holds source for a handful of
-members and consumes the rest as packages; the common case is 5–40 of roughly 100
-repositories absent as source, and every mix in between must work — including all
-members as source, and none. Which members are source is a **local, uncommitted**
-choice; it never changes what gets built, only how fast and from where.
+A polycommit records:
 
-## One version per product, one name per workspace
+- the members: the path and origin of each repository;
+- the exact commit of each member, and the branch a developer lands on there;
+- the toolchain: Node, the package manager, the compiler, the protection tools, and
+  pgit itself;
+- the exact set of third-party packages.
 
-Two numbers answer two different questions, and only the first is an npm version.
+That is everything needed to build every member. The commit is the only exact
+coordinate. A branch moves, so it says where a developer continues working and is
+never what a build resolves through.
 
-- The **package version** (per member, semver, keyed to that member's own commit)
-  answers *what changed in this product, and is it compatible?* It bumps only when
-  the member's published bytes change, so burpanet 3.4.1 stays 3.4.1 across many
-  workspace releases instead of being reissued unchanged.
-- The **release** (a global, immutable tag on a tested polycommit, e.g.
-  `2026.12.0`) answers *which combination was built and tested together?* It is a
-  bill of materials, never a package version — the way a Linux distribution names
-  one release whose packages each keep their own versions.
+## Two ways to hold a member
 
-Members that genuinely move as one may share a version as a **lockstep group** (as
-`react` and `react-dom` do); the default is independent.
+- **Source.** The repository is checked out under the workspace root, linked into
+  the workspace and built locally.
+- **Package.** The member is installed as a package built from the recorded commit.
+  No source is present.
 
-## Publish only what actually changed
+Which members a developer holds as source is a local choice and is never committed.
+By default it is every repository they are able to clone. A repository they cannot
+clone is held as a package, and that is a normal state, not an error.
 
-"Changed" means the *packed output would differ*, not that the repository has new
-commits. pgit builds, packs, and compares against the last published version;
-identical bytes are never republished. A later polycommit then pairs the newer
-commit with the existing version, and the recorded integrity proves they match. A
-commit touching only docs, tests or CI yields no new version; a compiler upgrade that
-changes output does, and correctly.
+The mixed workspace is the normal case. All members as source and all members as
+packages are only its two ends, and work the same way.
 
-## pgit owns build and publish
+## Built when first needed
 
-The tool that records the version↔commit↔integrity binding is the same tool that
-produces the artifact — otherwise the binding is a hope, not a guarantee. pgit
-*orchestrates* a fixed pipeline (build → protect → pack → publish → record →
-store map) and calls each member's configured tools rather than reimplementing them.
+A push builds nothing and publishes nothing. Most combinations of member and
+polycommit are never installed by anyone, so building them all would load the
+servers and fill the disks for no one's benefit.
 
-Protection — how legibly a member ships to people without its source — is **opt-in
-per member** (none by default, `terser`, or `javascript-obfuscator`). It is a
-deterministic, behaviour-preserving publish-time transform, and pgit retains a
-private source map for every protected version so field crashes can be symbolicated.
-Its motivation, invariants and the one open question it turns on are in
-`protection.idea.md`.
+- **The build service** is pgit running on a server that holds the source of every
+  member. A developer's pgit asks it for a member at a polycommit. If nobody has
+  asked before, it builds the package then, records the result, and keeps it in a
+  cache.
+- **A build is done once.** Every later request for the same thing is served from
+  the cache.
+- **The cache has a size limit.** Anything dropped from it can be built again, and
+  the rebuild must match the recorded result or it is refused.
+- **CI is an ordinary requester.** Testing the polyrepo's main line asks for
+  whatever changed, which also leaves main built and ready for everyone else.
 
-## Clone, pull, push — and new members arrive on their own
+This has two costs. The first person to need a member at a new polycommit waits for
+its build. And nothing shows that a polycommit builds until something asks for it.
 
-The workspace is the natural unit of every git operation. A clone reconstructs every
-member at its recorded coordinate; a pull advances the workspace to a newer, fully
-published polycommit; a push publishes members first and the polycommit last, so no
-polycommit ever names a commit nobody can fetch. Because the member list lives in the
-polycommit, any member added since a developer last synced appears automatically on
-their next clone or pull — cloned if they have access, installed from the registry if
-they do not.
+## The same result either way
+
+This is the invariant the rest exists to protect, so it is stated exactly.
+
+- **An artifact depends only on recorded things:** the member's commit, the
+  toolchain, and the artifacts of the packages it depends on. The build service
+  builds it once. Anyone holding that member's source can build it again and get the
+  same bytes. `pgit verify` does exactly that and compares with the recorded
+  checksum.
+- **Running from source differs only in form.** A member that has opted in to
+  protection (see `protection.idea.md`) is protected in its package and plain when
+  run from source. Its behaviour is the same.
+- **One copy of each internal package.** However a member is held, the whole
+  workspace resolves each internal package to a single place. A packaged member that
+  depends on a member held as source uses that source.
+- **Third-party packages resolve identically in every mix.** They come from the set
+  the polycommit records, never from what a developer's machine happens to choose.
+- **What is delivered is always made of built packages,** never of a developer's
+  working folder.
+
+The guarantee holds for a pushed polycommit and a clean working tree. While a
+developer has edits that are not pushed, the workspace is **provisional**: packaged
+members that depend on the edited member still run as they were built before the
+edit. Once the edit is pushed, those members can be built against it on request.
+The build service and CI are the only places where a change is built and tested
+against members the developer cannot see.
+
+## Fast
+
+Source members are linked, not installed, and are rebuilt incrementally. Running
+code never waits for a build on a server or for a publish. Git operations run across
+members in parallel.
+
+## Versions and releases
+
+Two kinds of name answer two different questions.
+
+- A **package version** belongs to one member. It is semver, and it says what
+  changed in that product and whether it is compatible. It changes only when the
+  member's package content changes, so burpanet 3.4.1 stays 3.4.1 through any number
+  of releases in which burpanet did not change.
+- A **release** belongs to the polyrepo. It is an immutable name, such as
+  `2026.12.0`, on a tested polycommit, and it says which combination was built and
+  tested together. It is never an npm version. A Linux distribution works the same
+  way: one release name, and every package in it keeps its own version.
+
+A package built on demand gets an automatic **snapshot** version, named from its
+content. Snapshots live in the build service's cache and never enter the registry.
+
+An official, **stable** version is created only on purpose, and only stable versions
+enter the registry. Three commands do this, and each means what its name means
+elsewhere:
+
+- **`pgit version`** raises the number in a member's `package.json` and commits it
+  there. It says "new features" or "breaking". It publishes nothing.
+- **`pgit publish`** gives one member its stable version in the registry, together
+  with the members it depends on that lack one. This is how a product is released
+  on its own schedule.
+- **`pgit release`** names the polycommit and publishes every member that lacks a
+  stable version. A release contains only stable versions, never a snapshot.
+
+Publishing and releasing need no commit in any member. They give stable names to
+content that was already built and tested. People decide minor and major with
+`pgit version`; patch numbers are assigned automatically.
+
+A build that changes nothing publishes nothing. A commit that touches only
+documentation, tests or CI configuration produces no new version. A compiler upgrade
+that changes the output does.
+
+Members that truly are one thing may share a version as a **lockstep group**. The
+default is independent.
+
+Details are in `versioning.spec.md`.
+
+## pgit builds and publishes
+
+The tool that records which version belongs to which commit is also the tool that
+produces the package. If something else built the package, the record would be a
+claim that nothing checks. pgit runs one fixed pipeline (build, protect, pack,
+record, and for a stable version publish) and calls each member's own configured
+tools for the steps.
+
+Only the build service builds what other people install, and only it publishes. A
+developer's machine never does, because a version must map to one commit built by
+one known toolchain.
+
+pgit is also the package tooling, despite its name. It reads and writes
+`package.json`, generates the workspace root, drives the package manager, and raises
+a member's version. There is no second tool to keep in step with it.
+
+## Withheld source stays withheld
+
+Lacking source is a security boundary, not a convenience. Four things follow.
+
+- **Packages are readable per package, separately from repository access.** That
+  separation is the boundary, in the registry and in the build service alike.
+- **Nothing that reaches a developer may contain source they are not given.** Not
+  the package, not a source map or declaration map, not a report about a member they
+  cannot read.
+- **Making a package hard to read is always opt-in.** By default a package is the
+  member's compiled output, which is readable JavaScript close to its source. A
+  member's owner can ask for minification or obfuscation, and it then applies to
+  every package of that member, snapshot and stable version alike. See
+  `protection.idea.md`.
+- **The build service holds all the source.** Apart from the repositories
+  themselves it is the one place that does, and it hands out packages only.
+
+Protection raises the cost of reading code. It does not stop a package that runs on
+someone's machine from being copied and run.
+
+## Clone, pull, push
+
+pgit's git operations act on a whole workspace at once.
+
+- **Clone** creates a workspace from the meta-repository: every member at
+  its recorded commit, as source where the developer has access and as a package
+  where not.
+- **Pull** advances to the head of the branch. Packaged members are fetched at their
+  new commits, and built first if nobody needed them before. If one of them does not
+  build, the pull stays where it was and says which. Members added since the last
+  pull appear by themselves. A member that has left the polycommit stays on disk
+  untouched and is no longer a member.
+- **Push** sends the members first and the meta-repository last, so no polycommit
+  ever names a commit that nobody can fetch. Nothing is built by a push.
+- **Merging** two polycommits is a three-way merge per member. A member changed on
+  one side takes that side. A member changed on both sides is settled in that
+  member's own history, by someone who holds its source.
+
+A worktree set or a preview is a complete workspace of its own. Its members resolve
+to each other, never to the main checkout.
 
 ## Invariants
 
-- **Exact by commit.** A build resolves every member to the recorded commit. A branch
-  name is where a human lands, never what a build trusts.
-- **Identical builds.** One polycommit produces the same bytes whether a member is
-  source or package, for any mix of members, given a clean tree. Uncommitted edits
-  are the only licensed difference.
-- **One instance per internal package.** However a member is obtained, there is a
-  single resolved copy of each internal package across the workspace; a packaged
-  member that depends on a package held as source uses *that* source.
-- **A member names packages, not paths.** A member's own `package.json` declares
-  internal dependencies as ordinary packages; the generated workspace root — not the
-  member — decides source versus registry. No `file:../x` ever appears in a member.
-- **Only CI publishes.** Versions and releases are minted by CI from a clean,
-  pushed polycommit, never from a developer's machine.
-- **A release is immutable and complete.** No release tag names a polycommit whose
-  members are not all published; a released polycommit's members are retained for as
-  long as the release is.
-- **Push is ordered.** Members reach their origins before `.polygit` records them.
-- **No source is a first-class state, not an error.** A member absent as source and
-  installable as a package is a normal, fully supported workspace; restoration does
-  not fail because a developer lacks a repository.
+- **Exact by commit.** A build resolves every member through its recorded commit,
+  never through a branch name.
+- **One polycommit, one set of artifacts.** An artifact depends only on what the
+  polycommit records.
+- **Built once, when first needed.** Nothing is built, published or stored because
+  of a push.
+- **A dropped build can always be built again,** and must come out identical.
+- **One copy of each internal package** in a workspace, however its members are held.
+- **A member names packages, never paths.** Its own `package.json` lists internal
+  dependencies as ordinary packages. The workspace root, which pgit generates from
+  the polycommit, decides between source and package. No `file:../x` appears in a
+  member.
+- **Lacking source is a normal state.** Nothing fails because a developer cannot
+  clone a member.
+- **Withheld source stays withheld.** Nothing a developer receives contains source
+  they are not given.
+- **Only the build service builds what others install, and only it publishes.**
+- **The registry holds only stable versions.**
+- **A version number means one content, for good.** A number is never reused, and
+  content that already has a stable version never gets another.
+- **A release contains only stable versions,** and creates the ones that are
+  missing.
+- **A release is immutable and complete.** Everything it names is kept for good.
+- **Publishing and releasing change no commit.** The polycommit that was tested is
+  the one released.
+- **Push is ordered.** Members reach their origins before the meta-repository names
+  them.
+- **A workspace resolves within itself.** This includes worktree sets and previews.
 
 ## Rejected
 
-- **A single global version for everything.** It reissues unchanged products under
-  new numbers, and a breaking change in one member would bump every other product's
-  major. The release tag carries the global coordinate instead, without pretending
-  to be a package version.
-- **A content hash as the version.** Perfectly reproducible and meaningless to the
-  product's users; semver carries compatibility intent a hash cannot.
-- **Rewriting internal dependencies to exact versions at publish, for loosely
-  coupled products.** It makes a published package depend on the whole polycommit, so
-  one unchanged member commit comes out as many identical-but-differently-numbered
-  packages — the very duplication the per-package version avoids. Exact pinning stays
-  *inside* a lockstep group; between products, members depend by range and the root
-  lockfile fixes the combination.
-- **`file:../x` in member sources.** It bakes a workspace layout into a repository
-  that must also build standalone from the registry.
-- **Publishing from developer machines.** Reproducibility cannot be guaranteed
-  across uncontrolled toolchains, and versions would stop mapping to one commit.
+- **Building and publishing on every push.** Most builds would never be installed by
+  anyone. The servers would be loaded and the registry filled for nothing.
+- **One global version for everything.** It gives unchanged products new numbers,
+  and a breaking change in one member would raise every other product's major
+  version. The release carries the global name instead.
+- **A bare content hash as the version.** It reproduces perfectly and tells a
+  product's users nothing about compatibility.
+- **A release that contains snapshot versions.** What a release names should be
+  permanent and say something about compatibility.
+- **Writing the published number back into each member at release.** It needs
+  commits in every changed repository, and the polycommit released would no longer
+  be the one tested.
+- **Pinning internal dependencies to exact versions when publishing loosely coupled
+  products.** The published package would then depend on the whole polycommit, and
+  one unchanged commit would come out as many packages that differ only in number.
+- **`file:../x` in a member.** It fixes a workspace layout into a repository that
+  must also build on its own from the registry.
+- **Publishing from developer machines.** Their toolchains are not controlled, and
+  a version would stop mapping to one commit.
+- **Treating "source for everything" as the main case.** Most developers lack some
+  source, so the mixed workspace is what the design is built around.
 
 ## Open questions
 
-- **Is "no source" a security boundary or a convenience?** It decides the default
-  protection level and whether the registry must grant per-package read access
-  independently of repository access. Everything else is designed to work either way.
-- **Which registry**, and **npm or pnpm** — pnpm supplies workspace linking and
-  publish-time rewriting; with npm pgit performs them.
-- **Snapshot retention** for feature-branch polycommits, which become unbuildable for
-  non-source developers once their members' snapshots are pruned.
-- **The pull conflict rule** when two developers' polycommits diverge in member
-  state and neither contains the other.
+- **How the polyrepo's main line moves forward.** Developers push polycommits with
+  pgit, or a bot follows the main branches of the member repositories and records
+  each change as a polycommit.
+- **How often CI builds and tests the main line:** every polycommit, only the
+  latest, or nightly.
+- **Who may publish and release.**
+- **Which registry.** It must grant read access per package, separately from
+  repository access.
+- **Which package manager pgit drives, npm or pnpm.** The registry is the same for
+  both.
 
 ## See also
 
-- `versioning.spec.md` — the detailed, timeless mechanics of versions, releases,
-  snapshots and the lock entry.
-- `protection.idea.md` — shipping a product without its source: the idea behind
-  opt-in minification and obfuscation, and symbolication.
+- `versioning.spec.md`: building on demand, content identity, how versions are
+  assigned, publishing and releases.
+- `protection.idea.md`: opt-in minification and obfuscation of a member's package.

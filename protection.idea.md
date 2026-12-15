@@ -1,117 +1,111 @@
-# Protection — shipping a product without its source
+# Protection: making a package hard to read
 
-Some members are delivered to people who may build and run them but not read them.
-The published package is all such a developer receives, so for those members the
-published bytes are not merely compiled output — they are the deliverable, and how
-legible they are is a product decision. **Protection** is the publish-time transform
-that decides that legibility: none, minification, or obfuscation. It exists because a
-polygit workspace is normally mixed — most developers lack source for some members —
-and a product's authors may want "lacks source" to also mean "cannot trivially read
-the source back out of the package."
+Most developers hold some members only as packages, because the source of those
+members is withheld to prevent theft. A package still contains code. By default it
+is the member's compiled output, which is readable JavaScript close to its source.
 
-## It is a publish-time transform, not a second way to build
+**Protection** is a step in building a package that makes the code harder to read:
+minification or obfuscation. It is always opt-in, per member. A member that has not
+asked for it is never minified or obfuscated.
 
-Protection does not change what a program *does*; it changes how its shipped form
-*reads*. This distinction is what lets it coexist with polygit's invariants.
+## What it is, and what it is not
 
-The identical-build invariant is, precisely, that a polycommit is **reproducible**:
-the publishable artifact can be regenerated, byte for byte, from the recorded commit
-and toolchain. Protection is part of that artifact's recipe, so it must be
-deterministic — but it is a property of the *published* member, not of running from
-source. A developer holding a member as source runs it **unprotected**: that is the
-fast path, and protection would only cost time and legibility they are entitled to.
-The same developer can still *reproduce* the protected artifact on demand — that is
-how `pgit verify` confirms their source matches the registry — but reproduction is a
-check, not how they run day to day. A developer without the source runs the
-protected package. Both observe the same behaviour; only the representation they hold
-differs, which is the no-source case working as intended.
+- **It changes how the code reads, not what it does.** A protected package and the
+  member's source are the same program.
+- **It is part of building the package.** The build service applies it to every
+  package it builds for the member. A stable version has the same content as the
+  snapshot it was created from, so protection cannot be added at publishing.
+- **It never applies to source.** A developer who holds a member as source runs it
+  plain. That is the fast path, and they can read the code anyway.
+- **It is not the access boundary.** What keeps source away from a developer is that
+  they cannot clone the repository and that nothing they receive contains it.
+  Protection only raises the cost of reading what they do receive. It does not stop
+  a package that runs on someone's machine from being copied and run.
 
-## Opt in, per member, because it is not free
+## Opt-in, per member
 
-Protection is absent by default and chosen per member:
+A member declares its level in its own repository. Declaring nothing means none.
 
-- **none** — the default. Most internal packages gain nothing from protection and
-  should not pay for it.
-- **terser** — minified and name-mangled. The floor for a shipped product: compact,
-  deterministic, and it still symbolicates precisely.
-- **javascript-obfuscator** — for the few products whose compiled form is itself
-  worth protecting.
+| Level | What the package contains | What it costs |
+|---|---|---|
+| none (the default) | the compiled output, as built | nothing |
+| `terser` | minified code with shortened names | some build time; a stack trace still maps back to the exact line |
+| `javascript-obfuscator` | obfuscated code | more build time; the code can become larger and slower; a stack trace can map back less precisely |
 
-Every step up costs something real: build time, and — more subtly — **symbolication
-fidelity**. A stack trace from a minified build maps back to the exact original line;
-heavier transforms blur that, so a reported frame may resolve only to the start of a
-transformed region. Uniform protection would spend that cost on members that do not
-need it, which is why it is opt-in rather than a workspace-wide switch.
+Nothing turns protection on except the member's own declaration. A restricted
+repository does not, and there is no setting for the whole polyrepo. An owner who
+withholds source and also wants the package hard to read asks for it.
 
-## The maps are kept, and never shipped
+The reasons it is not a default:
 
-Every protected version retains a **private source map**, keyed to that exact
-version. It is how a stack trace in an error report is translated back to original
-positions. Shipping the map — the ordinary web habit of serving `.js.map` beside the
-code — would hand the source straight back and undo the protection entirely, so the
-map is stored as a restricted build artifact and symbolication is done by us from it,
-never in the user's browser. Retaining the map is not optional for a protected
-member: without it, a crash from the field is unreadable.
+- **Every level above none costs build time,** and the first person to need a new
+  build waits for it.
+- **Heavier levels blur crash reports.**
+- **Most members gain nothing from it.**
+- **The owner is the one who knows** whether the compiled form is worth protecting.
 
-## Determinism is a hard requirement
+## The same output every time
 
-A protection tool that varies its output between runs — javascript-obfuscator
-randomises unless pinned — would make the same commit produce different artifacts and
-break reproducibility and `pgit verify` outright. So the protection tool, its version
-and its seed are part of the polycommit's **toolchain coordinate**, the seed derived
-from something stable (the package identity) rather than chosen fresh each run. A
-change to a protection tool's version is a toolchain change, and therefore a reason
-the published bytes may differ and the version may bump — correctly.
+A build that was dropped from the cache must come out identical when it is built
+again, and `pgit verify` rebuilds a package to compare it with the recorded
+checksum. So protection has to give the same output for the same input, every time.
 
-## Protection is not the access boundary
+- The protection tools, their exact versions and their settings are part of the
+  polycommit's toolchain coordinate.
+- A tool that needs a random seed gets one derived from the package's name, never a
+  fresh one.
+- A new version of a protection tool is a toolchain change like any other. It can
+  change the output, and the member then gets a new version.
 
-If "no source" is a genuine security boundary rather than a convenience, the control
-that enforces it is the registry granting per-package read access independently of
-repository access — not the obfuscator. Obfuscation raises the cost of reading
-shipped code; it never substitutes for actually withholding it. This matters because
-ordinary compiled output is readable JavaScript: whether that is acceptable, or
-whether such members must obfuscate and must also guard against map and
-build-log leakage, is the one open question below and the thing that decides how much
-of this the default should force.
+A developer who holds a protected member as source can rebuild the protected package
+to check it. That is a check, not how they run the code.
+
+## Source maps stay private
+
+A stack trace from protected code is unreadable by itself. Every build of a
+protected member therefore keeps a **private source map** from the protected code
+back to the original.
+
+- **The map is never in the package.** It would hand the source straight back.
+- **It is stored where only those who may read the member's source can reach it.**
+- **Error reports are translated on the server side,** never on the machine where
+  the code ran.
+- **A protected build without its map is not a finished build.** Without the map, a
+  crash report from that build could not be read.
+
+How long a map is kept is in `versioning.spec.md`.
 
 ## Invariants
 
-- **Behaviour-preserving.** Protection changes representation only; a protected
-  member and its source build the same program.
-- **Reproducible.** The protected artifact regenerates byte-for-byte from the commit
-  and the pinned toolchain; the protection tool, version and seed are recorded.
-- **Opt-in and absent by default.** A member declares its level; silence means none.
-- **Maps retained, never shipped.** Every protected version keeps a private map for
-  symbolication; no map is served to users.
-- **A publish concern.** Protection is applied when publishing (in CI); source mode
-  runs unprotected and reproduces protected bytes only to verify.
+- **Always opt-in.** A member is minified or obfuscated only if it declares a level.
+- **Same behaviour.** Protection changes how code reads and nothing else.
+- **Same output every time.** A protected package can be rebuilt byte for byte from
+  its recorded inputs.
+- **Every package of a protected member is protected,** snapshot and stable version
+  alike.
+- **Source runs plain.** Protection is never applied to a member held as source.
+- **The map is kept, and never handed out.**
 
 ## Rejected
 
-- **Uniform, workspace-wide obfuscation.** Pays build-time and symbolication cost on
-  members that gain nothing, and makes every crash report harder to read.
-- **Shipping source maps for nice production stack traces.** Returns the source to
-  the user and defeats protection; traces are symbolicated from the retained private
-  map instead.
-- **Non-deterministic obfuscation** (a fresh random seed per run). Breaks
-  reproducibility and `pgit verify`.
-- **Obfuscating in source mode too, to make dev and prod "identical".** Slower
-  development for no gain; artifact-level reproducibility already guarantees the
-  published bytes, and behaviour is identical regardless.
-- **Treating obfuscation as the access control.** The registry's per-package access
-  is the boundary; obfuscation only raises the cost of reading what was shipped.
-
-## Open questions
-
-- **Is "no source" a security boundary or a convenience?** If a boundary: plain
-  compiled output may be unacceptable (it is readable JavaScript), obfuscation
-  becomes the default for such members rather than an option, and map storage and CI
-  failure reports must be guarded so they do not leak the code they describe. If a
-  convenience: the terser floor is enough and the obfuscator is a rarely used option.
-  Everything above is written to work either way; this answer only moves the default.
+- **Protection by default for members whose repository is restricted.** It would
+  spend build time and crash-report quality on members whose owners did not ask for
+  it. The owner opts in.
+- **One protection level for the whole polyrepo.** It pays the same costs on members
+  that gain nothing.
+- **Protecting only stable versions.** The snapshot is the same content under
+  another name, and it would hand out what the stable version hides.
+- **Source maps inside packages,** for readable stack traces on the spot. They
+  return the source. Traces are translated from the private map.
+- **A fresh random seed for each build.** The same inputs would give different
+  packages, and nothing could be rebuilt or verified.
+- **Protecting code that runs from source,** so that development and delivery look
+  identical. It slows development and changes nothing in behaviour.
+- **Treating protection as the access control.** Access to repositories and packages
+  is the boundary. Protection only raises the cost of reading what was handed out.
 
 ## See also
 
-- `versioning.spec.md` — Symbolication, and the toolchain coordinate in the lock.
-- `build-and-publish.spec.md` *(not yet written)* — the build → protect → pack →
-  publish → record → store-map pipeline, the `protect` field, and map storage.
+- `polygit.idea.md`: why source is withheld, and the build service.
+- `versioning.spec.md`: the toolchain coordinate, what is kept and for how long, and
+  how a stack trace is translated.

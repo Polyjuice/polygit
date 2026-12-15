@@ -1,131 +1,340 @@
-# Versioning, releases and the lock entry
+# Versions, builds and releases
 
-Detailed mechanics behind `polygit.idea.md`. Timeless: it describes how the scheme
-works, not what has been built. Where a rule has a reason that is not obvious, the
-reason is given; where an alternative was weighed, it is named.
+The detail behind `polygit.idea.md`: what a polycommit records, how packages are
+built on demand, how a version is chosen, and what publishing and releasing do. A
+reason is given wherever a rule is not obvious.
 
-## The lock entry is the polycommit
+## Terms
 
-A polycommit *is* the lock. There is no second lockfile. It is a commit in
-`.polygit/` carrying two tracked documents — the membership (`config.json`) and the
-recorded state (`state.json`) — and, by reference, the toolchain and the pinned
-third-party dependency set. Git supplies its history, branching, diff and review for
-free; a polycommit on a branch is a moving line of development, a polycommit under a
-tag is a fixed point.
+| Term | Meaning |
+|---|---|
+| **Polyrepo** | The shared set of member repositories, together with the meta-repository that records how they fit together. It has branches, a main line and releases. |
+| **Workspace** | One copy of a polyrepo on one machine: a folder holding the `.polygit/` checkout, the members held as source, the other members as installed packages, and the generated root. A worktree set and a preview are workspaces too. |
+| **Polycommit** | A commit in the meta-repository. It names the exact commit of every member. |
+| **Artifact** | The package built from one member at one polycommit. |
+| **Digest** | The identity of an artifact's content, independent of the version it carries. |
+| **Build service** | pgit running on a server that holds the source of every member. It builds artifacts on request and is the only thing that publishes. |
+| **Build record** | The permanent note of one build: its inputs, digest, version and checksum. |
+| **Snapshot version** | An automatic prerelease version such as `3.5.0-dev.9f3a2c1`. Named from the digest. Lives in the build service's cache, never in the registry. |
+| **Stable version** | A plain semver version such as `3.5.0`. Created only by `pgit publish` or `pgit release`. The only kind in the registry. |
+| **Release line** | A branch of the meta-repository whose polycommits may be published and released, such as `main`. |
+| **Release** | An immutable name on a tested polycommit in which every member has a stable version. |
 
-For each member the recorded state carries:
+A workspace is to a polyrepo what a clone is to a git repository. The package
+manager's own word "workspace" is narrower: a root `package.json` that links local
+packages. Here the word always means the whole folder.
 
-| Field | Meaning | Used by |
+## What a polycommit records
+
+For each member:
+
+| Field | Meaning | Used for |
 |---|---|---|
-| `commit` | the exact revision | source mode checkout |
-| `version` | the published npm version built from that revision | package mode install |
-| `integrity` | checksum of the published tarball | the identical-build proof |
-| `branch` | where a human develops this member | landing after checkout, never the build |
+| `path`, `remote` | where the member sits in the workspace, and where it is cloned from | clone and pull |
+| `commit` | the exact revision | checkout as source; the input to the build |
+| `branch` | where a developer continues working | landing after checkout; never the build |
 
-The toolchain coordinate (Node, the compiler, the protection tools and their exact
-versions) and the root lockfile that fixes every third-party dependency are recorded
-once per polycommit, because they are shared across members and are as load-bearing
-for reproducibility as any member commit. Two polycommits with identical member
-commits but different compilers are different builds, and the lock must say so.
+Once for the whole polycommit:
 
-## A package version names a commit, not a branch
+- The **toolchain coordinate**: the exact versions of Node, the package manager, the
+  compiler, each protection tool with its settings, and pgit.
+- The **third-party set**: every third-party package that any member needs to run or
+  to build, each with its exact version and checksum.
 
-Every published version corresponds to exactly one member commit. The correspondence
-is recorded in both directions: a tag in the member repository (`burpanet@3.4.1`) and
-the commit embedded in the published package (npm's own `gitHead`). A branch is never
-the referent of a version — it moves, and a version must not.
+Two polycommits with the same member commits and different compilers are different
+builds, and the record says so.
 
-## Publish only what actually changed
+## What determines an artifact
 
-The question is never "are there new commits?" but "would the published bytes
-differ?" The test is mechanical: build the member, pack it, and compare the result
-against the last published version's integrity.
+An artifact's content is a function of three things and nothing else:
 
-- **Identical bytes → no new version.** The next polycommit pairs the newer `commit`
-  with the unchanged `version`; the recorded `integrity` proves they coincide, so a
-  developer without source still gets the right bytes. This is what keeps burpanet
-  3.4.1 from being reissued across workspace releases in which burpanet did not
-  change.
-- **Different bytes → a new version.** A source change, a dependency bump that
-  reaches the output, or a compiler upgrade all qualify, and all are correct.
+1. the member's commit;
+2. the toolchain coordinate;
+3. the artifacts of the packages it depends on, internal and third-party.
 
-The comparison is on *published* content, so files excluded from the package (tests,
-fixtures, local config) never force a version. A member whose commit changed for
-docs or CI alone produces no new version at all.
+These three are the **inputs** of a build. Four things follow.
 
-## Snapshots carry development between releases
+- **An artifact is well defined before it is built.** This is what allows building
+  on demand: asking later gives the same result as building at once.
+- **A member can need building although its own commit did not change**, when the
+  toolchain changed or a dependency's artifact changed. Usually the build gives the
+  same digest, and then there is no new version.
+- **A build reads a dependency only through its declarations and its manifest**,
+  never through the form of its code. Protection rewrites code and leaves
+  declarations alone. So a member builds to the same output against a dependency's
+  protected package as against that dependency's source. This is what lets a
+  developer's rebuild match the build service's bytes in a mixed workspace.
+- **Uncommitted edits are outside the function.** The guarantee is for a clean tree.
 
-Because the normal workspace is mixed — most developers lack source for some members
-— *every* pushed polycommit, on any branch, must be installable from the registry
-alone. A member that changed therefore publishes a **snapshot version** at each
-pushed polycommit, not only at releases: a prerelease identifier derived from the
-member's own commit, for example `3.5.0-dev.20261215.ab12cd3`, under a `dev`
-dist-tag so it is never the default install. Derivation from the member's commit (not
-from the polycommit) means an unchanged member yields the same snapshot identifier
-and is still not republished.
+## Content identity
 
-A snapshot is as reproducible as a release; the only difference is intent and
-retention. Releases are kept indefinitely; branch snapshots may be pruned, which is
-what makes an old feature-branch polycommit eventually unbuildable for a developer
-without that member's source — an accepted, documented consequence, not a defect.
+The **digest** is a hash over the artifact's files, their paths and their bytes, with
+the `version` field of its `package.json` left out.
 
-## A release names a tested combination
+The tarball checksum cannot do this job. The version is inside the tarball, so the
+checksum changes whenever the name changes and cannot say whether the content did.
+The checksum is kept for what it is good at: proving that an installed package is
+the one that was built.
 
-A release is an immutable tag on a polycommit (`2026.12.0`). It is minted by CI, only
-after every member it names is published, and it is a bill of materials, never an npm
-version. Checking out a release reconstructs exactly the combination that was built
-and tested together. Nothing outside the workspace ever needs to know release
-numbers; an outside consumer of burpanet sees only burpanet's semver.
+**The version is a name for content, not part of it.** It is stamped into the
+package when the package is packed. One content can therefore carry two names: the
+snapshot version it got when it was first built, and the stable version it got when
+it was published.
 
-The ordering is strict and exists to keep a release honest: members publish, *then*
-the polycommit records their versions, *then* the tag is applied. No release can
-point at a version that is not on the registry.
+## Building on demand
 
-## Between products, ranges; within a group, exact
+A push builds nothing. An artifact is built the first time someone needs it.
 
-Internal dependencies between loosely coupled products are declared as ordinary
-semver **ranges** in the member's own `package.json` (`"@org/util": "^1.2"`). The
-member thus builds standalone from the registry like any npm package, and a new
-`util` release does not force a new burpanet. The exact combination is fixed not by
-the dependency declaration but by the **root lockfile** in the polycommit, so source
-and package developers resolve the identical set.
+**The request.** A developer's pgit asks the build service for a member at a
+polycommit. Only a pushed polycommit can be asked for, because the service must be
+able to fetch it and the member commits it names.
 
-Exact pinning is confined to a **lockstep group** — members that always change and
-release together and share one version. Within such a group, and only there, internal
-dependencies may be pinned to the exact shared version, because there the coupling is
-real and the duplication cost does not arise.
+**The lookup.** The service works out the inputs of that build. If a build record
+with the same inputs exists, the artifact is served from the cache. Two polycommits
+that do not differ in a member's inputs therefore share one build of it.
 
-## One instance per internal package
+**The build.** Otherwise the service builds: first any dependencies that are not
+built yet, then the member itself against them. It runs the pipeline (build,
+protect if the member has opted in, pack), computes the digest, assigns the
+version, writes the build record, and puts the artifact in the cache. Several
+requests for the same build wait for one build.
 
-The identical-build invariant requires that there be a single resolved copy of each
-internal package across the workspace, regardless of how each member was obtained. A
-packaged member B that depends on package C resolves to C whether C is installed from
-the registry or held as source; if C is source, B uses that source.
+**The build record** holds the inputs, the digest, the version and the tarball
+checksum. It is written once and kept for good. It is small.
 
-This is a property of the **generated workspace root**, which pgit writes from the
-polycommit — never of any member. The member names C as a package; the root maps that
-name to a local linked directory or to a registry version. In a no-bundler ESM
-world, once the name resolves to a single location, both Node resolution and the
-browser import map point every dependent at the same place; only the content behind
-the name differs between source and package, and the invariant guarantees that
-content is equal.
+**The cache** holds the artifacts and has a size limit. The least recently used are
+dropped first. A dropped artifact is built again when someone next asks, and the
+rebuild must give the recorded digest and checksum. If it does not, the service
+refuses to serve it and reports the mismatch.
 
-## Symbolication
+**A build that fails** is recorded as failed, with its inputs. This includes a
+member whose own commit did not change but which no longer builds against a changed
+dependency. The requester is told which member failed and why, and is shown no code
+from a member whose source they are not given.
 
-Every protected version retains a **private source map**, keyed by that exact
-version, stored as a restricted build artifact alongside — but never inside — the
-published package. A stack trace arriving in an error report identifies the member
-and version; the matching map translates each frame back to original file, line and
-column. Minified output maps back precisely; heavier transforms map back more
-coarsely, which is one reason protection is opt-in per member rather than uniform.
+**What the requester gets** is the artifact with its version and checksum. pgit
+writes both into the generated workspace root, so the installer verifies what it
+installs.
+
+**CI is an ordinary requester.** Testing a polycommit asks for every member whose
+inputs changed. On a release line this leaves the polycommit built for everyone who
+pulls it afterwards.
+
+## Between pushes
+
+The build service can only build what is pushed. While a developer has edits that
+are not pushed, packaged members that depend on an edited member run as they were
+built before the edit, and the workspace is **provisional**. After the push, those
+members can be requested at the new polycommit and are then built against the
+change.
+
+## How a version is assigned
+
+A member declares a version in its own `package.json`, like any npm package. The
+declared version is a person's statement of which compatibility line the member is
+on. Numbers are given at two moments.
+
+### At a build, automatically
+
+The first rule that applies decides.
+
+| # | When | Version |
+|---|---|---|
+| 1 | A stable version of the member has this digest | that stable version; the package comes from the registry |
+| 2 | A snapshot of the member has this digest | that snapshot |
+| 3 | Otherwise | a new snapshot: the declared version, `-dev.`, and a prefix of the digest |
+
+A build never creates a stable version and never puts anything in the registry.
+
+### At publishing, deliberately
+
+Publishing a member gives its content a stable version: the same content, with the
+same digest, under a stable number, in the registry. A member whose content already
+has a stable version keeps it, and nothing is published for it.
+
+The number is:
+
+- the declared version, if no version with that number exists;
+- otherwise the next free patch number on the declared version's `major.minor` line.
+
+| Declared | Already published | Publishing creates |
+|---|---|---|
+| `3.5.0` | `3.4.1`, `3.4.2` | `3.5.0` |
+| `3.5.0` | `3.5.0`, `3.5.1` | `3.5.2` |
+| `3.5.0`, content unchanged since `3.5.1` | `3.5.0`, `3.5.1` | nothing; the member stays at `3.5.1` |
+
+### What the rules give
+
+- **A version number means one content, for good.** A number is never reused.
+- **People decide minor and major. Patch numbers take care of themselves.**
+- **A commit that leaves the artifact's files alone** (documentation, tests, CI
+  configuration) gives the same digest. It gets the existing version, and
+  publishing creates nothing for it.
+- **A toolchain upgrade that changes the output** changes the digest and gives a new
+  version, although the member's commit is the same. This is why names come from the
+  digest and not from the commit.
+- **After publishing, later builds of unchanged content carry the stable version,**
+  by rule 1.
+
+Two consequences of stamping are worth knowing.
+
+- The `package.json` in a member's source can show a lower patch number than the
+  newest published version. The declared version is the line, not the latest
+  number. pgit shows the real one.
+- Code that reads its own version sees the declared version when run from source
+  and the built version when run from a package. Nothing else differs between the
+  two.
+
+A snapshot's place in semver order means nothing. Inside a workspace every internal
+package is pinned exactly, so nothing resolves by order. Snapshots are not in the
+registry, so no outside install or range ever picks one up.
+
+## The three commands
+
+Each means what its name means elsewhere in the npm world.
+
+| Command | What it does | What it never does |
+|---|---|---|
+| `pgit version <member> <minor\|major\|x.y.z>` | Raises the declared version in the member's `package.json` and commits it in that member. | Publish anything. |
+| `pgit publish <member>` | Gives the member a stable version in the registry, and first does the same for every member it depends on that lacks one. Builds whatever is not built yet. | Commit anything. |
+| `pgit release <name>` | Publishes every member that lacks a stable version, in dependency order, then gives the polycommit its immutable name. | Commit anything, or run `pgit version`. |
+
+`pgit publish` and `pgit release` act on a polycommit, never on a working folder,
+and the build service does the work. The polycommit must be on a release line, be
+pushed, and have passed the polyrepo's tests. If the tests have not run for it,
+they run first, and a failure stops everything before anything is published.
+
+Both commands are safe to run again after an interruption. Members that already got
+their stable version are skipped.
+
+A release does not run `pgit version` because that would commit to members, and the
+polycommit released would then not be the one tested. The only number that can be
+chosen without a person is the patch number, and publishing assigns that without a
+commit.
+
+## Releases
+
+- **A release contains only stable versions.** For every member whose content has
+  none, the release creates one. It never contains a snapshot.
+- **A member whose content already has a stable version keeps it.** burpanet 3.4.1
+  stays 3.4.1 through every release in which burpanet did not change.
+- **A release changes no commit.** It gives stable names to content that was already
+  built and tested.
+- **Everything is published before the release is recorded.** The record lists the
+  version, checksum and digest of every member. It is written once and kept in the
+  meta-repository.
+- **The name of a release is a list of contents, never an npm version.** Someone
+  outside the polyrepo who uses burpanet sees burpanet's semver and nothing else.
+- **Checking out a release** is checking out its polycommit with the versions its
+  record lists. A developer without any source gets every member from the registry.
+
+## Dependencies between members
+
+- **A member declares internal dependencies as ordinary semver ranges** in its own
+  `package.json`, such as `"@org/util": "^1.2"`. They are published as written. The
+  member therefore installs on its own from the registry like any package, and a new
+  version of a dependency does not force a new version of its dependents.
+- **Inside a workspace the ranges choose nothing.** The generated workspace root
+  pins every internal package, either to the path of its source checkout or to one
+  exact artifact. This is also what makes snapshots usable at all, since a
+  prerelease version never satisfies an ordinary range.
+- **So the ranges are kept true by a check at publishing.** A member gets a stable
+  version only if every internal dependency it declares is, in the same polycommit,
+  at a stable version that satisfies the declared range. Otherwise an outside user
+  could not install the combination that was built. This is why publishing a member
+  first publishes what it depends on. When a range no longer fits, publishing is
+  refused until the dependent's owner changes the range in a commit of their own.
+- **A lockstep group** shares one declared version and is published as a unit. When
+  any member of the group gets a new stable version, every member of the group is
+  published at that version, including the unchanged ones. Dependencies inside the
+  group are stamped to that exact version and are left out of the digest. This is
+  the only place exact pinning is used, and the only case where unchanged content
+  gets a new stable version.
+
+## Third-party packages and the toolchain
+
+The third-party set is the same for every mix of source and package. A workspace
+installs the part of it that it needs, at exactly the recorded versions: a packaged
+member brings its runtime dependencies, and a source member also brings what it
+needs to build. Changing which members are held as source never changes what a
+third-party name resolves to.
+
+A change to the third-party set or to the toolchain coordinate is a new polycommit
+like any other change. It changes the inputs of the members it touches, and they
+are built again when next needed.
+
+## What is kept
+
+| Thing | Where | For how long |
+|---|---|---|
+| A stable version's package | the registry | for good |
+| A build record | the build service | for good |
+| A release record | the meta-repository | for good |
+| A snapshot's package | the build service's cache | until dropped; rebuilt on request |
+| The private source map of a stable version | restricted storage | for good |
+| The private source map of a snapshot | with the cached package | until dropped; rebuilt with it |
+
+A stable version also records its origin: the member commit and the polycommit it
+was first built at, in the package's registry metadata and as a tag in the member's
+repository.
+
+A version has one origin commit. In the other direction several commits can share a
+version, and it is the build records that say which version belongs to a commit.
+
+### Symbolication
+
+A member that has opted in to protection has a private source map for each of its
+versions. The map is keyed by the version and is never inside the package. A stack
+trace in an error report names a member and a version, and the map for that version
+translates each frame back to the original file, line and column. A stable version
+has the same content as the snapshot it was created from, so it has the same map.
+
+## Merging two polycommits
+
+The merge is three-way per member, against the merge base.
+
+| The member changed on | Result |
+|---|---|
+| neither side | unchanged |
+| one side | that side's commit |
+| both sides, to the same commit | that commit |
+| both sides, where one commit contains the other | the containing commit |
+| both sides, otherwise | a merge in the member's own repository, made by someone who holds its source, and then recorded |
+
+Membership, the toolchain coordinate and the third-party set merge the same way: a
+change on one side is taken, and a change on both sides is resolved by a person.
+
+The result is a new polycommit. Members whose inputs match an earlier build are not
+built again.
 
 ## Rejected
 
-- **A separate lockfile beside the polycommit.** Two sources of truth that drift;
-  the polycommit already is the lock, with history git maintains.
-- **Versioning snapshots from the polycommit identifier.** It would give an unchanged
-  member a new snapshot every polycommit, defeating publish-on-change. Snapshots are
-  keyed to the member's own commit.
-- **Recording only commits and deriving versions later.** A version must be fixed at
-  publish and embedded in the artifact; deriving it after the fact cannot be trusted
-  to match what was published.
+- **Building and publishing every pushed polycommit.** Most builds would never be
+  installed. The servers would be loaded, and the registry would fill with versions
+  nobody asked for.
+- **Snapshots in the registry.** A registry keeps what it is given and slows down as
+  a package's version list grows. Snapshots belong in a cache that can drop them.
+- **A release that contains snapshot versions.** A snapshot's name says nothing
+  about compatibility, and snapshots can be dropped. What a release names should be
+  permanent and readable.
+- **Raising the version as the trigger for publishing.** A raise made early would
+  turn the very next change into a stable version. And a release could not create
+  missing versions without committing to every changed member.
+- **Writing the published number back into member repositories.** It would create a
+  new commit, and so a new polycommit, for every release. The polycommit released
+  would not be the one tested, and the build service would need to commit to every
+  repository.
+- **A git tag in the member as the trigger for publishing.** Publishing is asked for
+  through pgit and recorded where every developer can see it. A tag in a member is
+  invisible to everyone who lacks that member's source.
+- **Snapshot names taken from the member's commit.** One commit can build to
+  different content under a different toolchain or a changed dependency, and the
+  two would collide on one name. Several commits can also build to the same content,
+  which would then get several names.
+- **Snapshot names taken from the polycommit.** An unchanged member would get a new
+  version at every polycommit.
+- **The tarball checksum as the test for change.** It contains the version, so it
+  changes whenever the name does.
+- **A developer's machine building what others install.** Its toolchain is not
+  controlled, and the developer may not hold the source of what depends on the
+  change.
