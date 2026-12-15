@@ -48,6 +48,8 @@ that is absent.
 6. **One step** to clone, pull or push across all repositories.
 7. **New members arrive by themselves** on the next clone or pull.
 8. **No waste.** Nothing is built, published or stored unless someone needs it.
+9. **Early or tested, by choice.** A developer follows a branch as it is pushed, or
+   only as far as it has passed CI.
 
 ## The polycommit
 
@@ -79,9 +81,9 @@ packages are only its two ends, and work the same way.
 
 ## Built when first needed
 
-A push builds nothing and publishes nothing. Most combinations of member and
-polycommit are never installed by anyone, so building them all would load the
-servers and fill the disks for no one's benefit.
+A push publishes nothing, and by itself it builds nothing. Most combinations of
+member and polycommit are never installed by anyone, so building them all would
+load the servers and fill the disks for no one's benefit.
 
 - **The build service** is pgit running on a server that holds the source of every
   member. A developer's pgit asks it for a member at a polycommit. If nobody has
@@ -91,11 +93,13 @@ servers and fill the disks for no one's benefit.
   the cache.
 - **The cache has a size limit.** Anything dropped from it can be built again, and
   the rebuild must match the recorded result or it is refused.
-- **CI is an ordinary requester.** Testing the polyrepo's main line asks for
-  whatever changed, which also leaves main built and ready for everyone else.
+- **CI is an ordinary requester.** Testing a polycommit asks for whatever changed,
+  which leaves that polycommit built and ready for everyone else.
 
 This has two costs. The first person to need a member at a new polycommit waits for
 its build. And nothing shows that a polycommit builds until something asks for it.
+Both fall on the hot channel only (see "Hot and cold"). Everything on cold was built
+when CI tested it.
 
 ## The same result either way
 
@@ -207,23 +211,65 @@ Lacking source is a security boundary, not a convenience. Four things follow.
 Protection raises the cost of reading code. It does not stop a package that runs on
 someone's machine from being copied and run.
 
+## Hot and cold
+
+Two needs pull in opposite directions. Developers who work closely together want
+each other's commits at once. Developers who work on isolated tasks, who cannot
+afford disruption, or who lack the source to fix what breaks, want only what has
+passed CI. Both are served from the same branch, through two **channels**.
+
+Every branch of the polyrepo has two tips.
+
+- The **hot** tip is the latest push.
+- The **cold** tip is the latest polycommit that passed CI.
+
+The cold tip is always an earlier point on the same history. It can only run behind
+the hot tip, so it never needs merging or any other care. CI moves it forward.
+
+A workspace follows one channel, and its developer can switch at any time.
+
+| Channel | Pulls | Pushes to |
+|---|---|---|
+| hot | the hot tip | hot |
+| cold | the cold tip | hot |
+
+- **Every push goes to hot.** Nothing reaches cold except by passing CI.
+- **Pushing from cold does not bring hot in.** pgit combines the developer's change
+  with the hot tip as it pushes, member by member, and leaves the workspace as it
+  was. Only a real conflict in a member the developer changed makes them look at
+  the hot version of that member.
+- **Cold is already built.** CI built what it tested, so nobody on cold waits for a
+  build, and nothing on cold fails to build.
+- **A channel is not a branch.** A branch is a separate line of work that someone
+  has to merge. A channel is a view of one line, and every branch has both.
+- **Stable versions and releases come from tested polycommits only.**
+
+The cost is that one broken push holds the cold tip back for everyone on that
+branch until it is fixed or reverted. Developers on cold are delayed, not broken,
+and CI says which push broke it.
+
+Details are in `channels.spec.md`.
+
 ## Clone, pull, push
 
 pgit's git operations act on a whole workspace at once.
 
-- **Clone** creates a workspace from the meta-repository: every member at
-  its recorded commit, as source where the developer has access and as a package
-  where not.
-- **Pull** advances to the head of the branch. Packaged members are fetched at their
-  new commits, and built first if nobody needed them before. If one of them does not
-  build, the pull stays where it was and says which. Members added since the last
-  pull appear by themselves. A member that has left the polycommit stays on disk
-  untouched and is no longer a member.
-- **Push** sends the members first and the meta-repository last, so no polycommit
-  ever names a commit that nobody can fetch. Nothing is built by a push.
+- **Clone** creates a workspace from the meta-repository: every member at its
+  recorded commit, as source where the developer has access and as a package where
+  not. A new workspace starts on the cold channel, where everything is built.
+- **Pull** advances to the tip of the workspace's channel. Packaged members are
+  fetched at their new commits. On hot they are built first if nobody needed them
+  before, and if one does not build, the pull stays where it was and says which. On
+  cold they are built already. Members added since the last pull appear by
+  themselves. A member that has left the polycommit stays on disk untouched and is
+  no longer a member.
+- **Push** goes to the hot tip. It sends the members first and the meta-repository
+  last, so no polycommit ever names a commit that nobody can fetch. If the hot tip
+  has moved on, the two are merged as part of the push. A push changes nothing in
+  the workspace.
 - **Merging** two polycommits is a three-way merge per member. A member changed on
-  one side takes that side. A member changed on both sides is settled in that
-  member's own history, by someone who holds its source.
+  one side takes that side. A member changed on both sides gets an ordinary git
+  merge in that member, and a person is needed only when it conflicts.
 
 A worktree set or a preview is a complete workspace of its own. Its members resolve
 to each other, never to the main checkout.
@@ -234,8 +280,8 @@ to each other, never to the main checkout.
   never through a branch name.
 - **One polycommit, one set of artifacts.** An artifact depends only on what the
   polycommit records.
-- **Built once, when first needed.** Nothing is built, published or stored because
-  of a push.
+- **Built once, when first needed.** A push by itself builds, publishes and stores
+  nothing.
 - **A dropped build can always be built again,** and must come out identical.
 - **One copy of each internal package** in a workspace, however its members are held.
 - **A member names packages, never paths.** Its own `package.json` lists internal
@@ -255,8 +301,14 @@ to each other, never to the main checkout.
 - **A release is immutable and complete.** Everything it names is kept for good.
 - **Publishing and releasing change no commit.** The polycommit that was tested is
   the one released.
+- **Only a tested polycommit is published or released.**
 - **Push is ordered.** Members reach their origins before the meta-repository names
   them.
+- **Every push goes to hot.** Only CI moves a cold tip, and only to a polycommit
+  that passed.
+- **Cold only runs behind hot.** The cold tip of a branch is always a point in the
+  history of its hot tip, and the history of a branch is never rewritten.
+- **A push changes nothing in the workspace.**
 - **A workspace resolves within itself.** This includes worktree sets and previews.
 
 ## Rejected
@@ -282,14 +334,17 @@ to each other, never to the main checkout.
   a version would stop mapping to one commit.
 - **Treating "source for everything" as the main case.** Most developers lack some
   source, so the mixed workspace is what the design is built around.
+- **The tested line as a branch of its own,** which changes land on through a gate.
+  Close collaborators would have to create and merge a branch just to share early,
+  and the tested line would itself need managing. A gate would keep one broken push
+  from delaying everyone else. That was given up so that cold needs no care.
+- **Two origins, one hot and one cold.** Everything on cold is already on hot. A
+  second origin would be a second copy of every repository, to say what two tips in
+  the meta-repository say.
 
 ## Open questions
 
-- **How the polyrepo's main line moves forward.** Developers push polycommits with
-  pgit, or a bot follows the main branches of the member repositories and records
-  each change as a polycommit.
-- **How often CI builds and tests the main line:** every polycommit, only the
-  latest, or nightly.
+- **Whether CI reverts a push that broke a branch,** or only says which one it was.
 - **Who may publish and release.**
 - **Which registry.** It must grant read access per package, separately from
   repository access.
@@ -300,4 +355,5 @@ to each other, never to the main checkout.
 
 - `versioning.spec.md`: building on demand, content identity, how versions are
   assigned, publishing and releases.
+- `channels.spec.md`: the hot and cold tips, what CI does, and pull, push and merge.
 - `protection.idea.md`: opt-in minification and obfuscation of a member's package.

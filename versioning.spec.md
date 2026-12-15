@@ -2,7 +2,8 @@
 
 The detail behind `polygit.idea.md`: what a polycommit records, how packages are
 built on demand, how a version is chosen, and what publishing and releasing do. A
-reason is given wherever a rule is not obvious.
+reason is given wherever a rule is not obvious. Channels, pull, push and merging are
+in `channels.spec.md`.
 
 ## Terms
 
@@ -18,6 +19,7 @@ reason is given wherever a rule is not obvious.
 | **Snapshot version** | An automatic prerelease version such as `3.5.0-dev.9f3a2c1`. Named from the digest. Lives in the build service's cache, never in the registry. |
 | **Stable version** | A plain semver version such as `3.5.0`. Created only by `pgit publish` or `pgit release`. The only kind in the registry. |
 | **Release line** | A branch of the meta-repository whose polycommits may be published and released, such as `main`. |
+| **Tested** | Said of a polycommit that CI has built and whose tests passed. The newest tested polycommit of a branch is its cold tip. See `channels.spec.md`. |
 | **Release** | An immutable name on a tested polycommit in which every member has a stable version. |
 
 A workspace is to a polyrepo what a clone is to a git repository. The package
@@ -83,7 +85,8 @@ it was published.
 
 ## Building on demand
 
-A push builds nothing. An artifact is built the first time someone needs it.
+A push builds nothing by itself. An artifact is built the first time someone needs
+it: a developer who pulls, or CI when it tests a polycommit.
 
 **The request.** A developer's pgit asks the build service for a member at a
 polycommit. Only a pushed polycommit can be asked for, because the service must be
@@ -117,8 +120,8 @@ writes both into the generated workspace root, so the installer verifies what it
 installs.
 
 **CI is an ordinary requester.** Testing a polycommit asks for every member whose
-inputs changed. On a release line this leaves the polycommit built for everyone who
-pulls it afterwards.
+inputs changed. This leaves every cold tip built for everyone who follows the cold
+channel.
 
 ## Between pushes
 
@@ -200,9 +203,9 @@ Each means what its name means elsewhere in the npm world.
 | `pgit release <name>` | Publishes every member that lacks a stable version, in dependency order, then gives the polycommit its immutable name. | Commit anything, or run `pgit version`. |
 
 `pgit publish` and `pgit release` act on a polycommit, never on a working folder,
-and the build service does the work. The polycommit must be on a release line, be
-pushed, and have passed the polyrepo's tests. If the tests have not run for it,
-they run first, and a failure stops everything before anything is published.
+and the build service does the work. The polycommit must be on a release line and
+be tested. By default it is the cold tip of that line. A polycommit that CI skipped
+is tested first, and a failure stops everything before anything is published.
 
 Both commands are safe to run again after an interruption. Members that already got
 their stable version are skipped.
@@ -288,24 +291,6 @@ versions. The map is keyed by the version and is never inside the package. A sta
 trace in an error report names a member and a version, and the map for that version
 translates each frame back to the original file, line and column. A stable version
 has the same content as the snapshot it was created from, so it has the same map.
-
-## Merging two polycommits
-
-The merge is three-way per member, against the merge base.
-
-| The member changed on | Result |
-|---|---|
-| neither side | unchanged |
-| one side | that side's commit |
-| both sides, to the same commit | that commit |
-| both sides, where one commit contains the other | the containing commit |
-| both sides, otherwise | a merge in the member's own repository, made by someone who holds its source, and then recorded |
-
-Membership, the toolchain coordinate and the third-party set merge the same way: a
-change on one side is taken, and a change on both sides is resolved by a person.
-
-The result is a new polycommit. Members whose inputs match an earlier build are not
-built again.
 
 ## Rejected
 
