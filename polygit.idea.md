@@ -336,8 +336,9 @@ and CI says which push broke it.
 - **Anyone on the branch can revert a broken push,** with one command and without
   waiting for its author. CI can be set to do it by itself in clear cases.
 - **A push is finished when it has reached cold,** not when it is sent.
-- **A revert cannot go unnoticed.** pgit stops the next push that builds on a
-  reverted change, and one command brings the change back to be repaired.
+- **A revert cannot be forgotten.** While a developer has a push that was reverted
+  and has not dealt with it, pgit runs no command for them. They bring the change
+  back, give it up, or postpone for one command at a time.
 
 Details are in `channels.spec.md`.
 
@@ -409,6 +410,9 @@ to each other, never to the main checkout.
   history of its hot tip, and the history of a branch is never rewritten.
 - **A push changes nothing in the workspace.**
 - **A push that builds on a reverted change is stopped.**
+- **A developer with a rejection runs no pgit command** until they reopen or
+  abandon the change, or postpone, for one command.
+- **No commit is ever lost.** A revert adds commits and removes none.
 - **A workspace resolves within itself.** This includes worktree sets and previews.
 
 ## Rejected

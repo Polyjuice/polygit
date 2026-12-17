@@ -14,6 +14,7 @@ push that broke a branch is reverted.
 | **Cold tip** | The newest tested polycommit in the history of a branch's hot tip. |
 | **Channel** | Which tip of its branch a workspace follows: hot or cold. |
 | **Base** | The polycommit of its channel that a workspace last moved to. |
+| **Rejection** | A revert of one of a developer's own pushes that the developer has not dealt with. |
 
 ## The two tips
 
@@ -158,37 +159,73 @@ branch may run it, so nobody waits for the author.
 - **A conflict stops the revert,** where a later push changed the same lines. A
   person resolves it, as in any merge.
 
-### The author cannot miss it
+### A rejection stops its author
 
-- **pgit sends the author a message at once.** Nothing depends on the message being
-  seen.
-- **pgit shows the revert on every command** in the author's workspaces, until the
-  author brings the change back or dismisses the notice. It reads this from the
-  meta-repository, where the revert is recorded.
-- **A pull that brings in a revert of the developer's own push says so,** and names
-  the push.
-- **A push that builds on a reverted change is stopped.** This holds for everyone,
-  not only for the author. Where the hot tip has a revert that undoes commits which
-  the pushed commits are built on, git would merge the two without a conflict. The
-  later work would stay, and the reverted change would be gone from under it,
-  unnoticed. pgit stops the push and names the push that was reverted. The developer
-  brings the change back, or takes the revert into the workspace, and pushes again.
+A **rejection** is a revert of one of a developer's own pushes that the developer
+has not dealt with. A notice can be overlooked, so a rejection is not a notice.
 
-### Bringing a reverted push back
+- **While a developer has a rejection, pgit runs no command for them.** Every
+  command stops before it does anything. It shows the rejection: the push, who
+  reverted it and why, and the commands that deal with it. This holds in every
+  workspace of that developer.
+- **`pgit postpone` lets exactly one more command run.** After that command the
+  developer is stopped again and has to postpone again. Each postponement shows the
+  rejection again.
+- **Postponing never lets a push through that builds on the reverted change.** See
+  "A push that builds on a reverted change".
+- **pgit finds a rejection by itself.** Every command begins by fetching the
+  meta-repository, where a revert is recorded with the push it undoes and that
+  push's author. Without a connection, pgit goes by what it fetched last. pgit also
+  sends the author a message when the revert is pushed, and nothing depends on that
+  message being seen.
+- **A push that failed and is not reverted does not stop its author.** Repairing it
+  takes commands. pgit shows it on every command instead.
 
-`pgit reland <push>` brings a reverted push back. In each member it takes the
-revert in and undoes it with a new commit, so the change is there again, on top of
-the revert. The developer adds what repairs it and pushes both together.
+### Dealing with a rejection
+
+A rejection is dealt with in one of two ways. Both are the author's own, deliberate
+act, and both are recorded in the meta-repository, so that every workspace of the
+author knows.
+
+- **`pgit reopen <push>` brings the change back into the workspace.** It pushes
+  nothing. In each member it takes the revert in and undoes it with a new commit,
+  so the change is there again, on top of the revert. The developer adds what
+  repairs it, and one push then sends the change and its repair together.
+- **`pgit abandon <push>` gives the change up.** The developer states that it stays
+  out. An abandoned push can still be reopened later.
+- **Reopening ends the rejection, although nothing is repaired yet.** The repair can
+  be a large piece of work, with other things ahead of it.
+- **A reopened push stays in sight until it is on the branch again.** In the
+  workspace that holds it, it goes along with the next push. `pgit status` lists it
+  for its author in every workspace. And anyone can list the reverted pushes of a
+  branch that are neither back on it nor abandoned.
 
 Merging the original commits again brings nothing back. git regards them as merged
 already, and they stay undone.
+
+No commit is lost in any of this. A revert adds commits and removes none, so the
+change stays in the history of its members whatever its author decides.
+
+### A push that builds on a reverted change
+
+Such a push is stopped. This holds for everyone, not only for the author of the
+reverted push.
+
+Where the hot tip has a revert that undoes commits which the pushed commits are
+built on, git would merge the two without a conflict. The later work would stay, and
+the reverted change would be gone from under it, unnoticed. pgit stops the push and
+names the push that was reverted. The developer brings the change back, or takes the
+revert into the workspace, and pushes again.
+
+A pull that brings in a revert of the developer's own push says so, and names the
+push.
 
 ### CI reverting by itself
 
 A branch can be set so that CI reverts a failing push itself. It does not, unless a
 branch is set so.
 
-- **CI does what `pgit revert` does,** and the author is told in the same ways.
+- **CI does what `pgit revert` does,** and the author is stopped in the same way.
 - **Only in clear cases:** the push does not build, or the same test fails in two
   runs of it. And no later push changed a member that the failing push changed.
 - **With a limit** on the number of reverts in a day. Beyond it, CI only reports.
@@ -229,8 +266,14 @@ cold tip of a release line. See `versioning.spec.md`.
   change is back.
 - **Waiting for the author to repair a broken push.** Everyone on cold would wait
   for one person.
-- **Telling the author of a revert by a message only.** A message is missed. A
-  push that is stopped is not.
+- **Telling the author of a revert by a message, or by a notice on every command.**
+  A message is missed, and a notice that lets the work go on is ignored. Being
+  stopped is neither.
+- **Keeping the author stopped until the repair is pushed.** The repair can take
+  long. Developers would abandon the change to get on with other work, and an
+  abandoned change is the one most easily forgotten.
+- **Postponing for a period of time.** One command at a time keeps the rejection in
+  front of its author without making pgit unusable.
 - **CI reverting every failing push.** A test that fails now and then would undo
   innocent work, and where later pushes build on the failing one, undoing it takes
   judgement.
