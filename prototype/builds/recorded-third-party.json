@@ -1,0 +1,26 @@
+{
+  "about": "What the polycommit records about third-party packages: for every dependent, the exact version each of its dependencies resolves to. The compiler is an ordinary build-time dependency of each package, and three packages are recorded with three different compilers. Two packages get different versions of nanoid on purpose.",
+  "members": {
+    "@poly/a": {
+      "dependencies": { "nanoid": "5.0.7" },
+      "devDependencies": { "yocto-queue": "1.1.1", "typescript": "7.0.2" }
+    },
+    "@poly/b": {
+      "dependencies": { "nanoid": "5.0.9" },
+      "devDependencies": { "typescript": "7.0.2" }
+    },
+    "@poly/c": {
+      "dependencies": { "p-limit": "4.0.0" },
+      "devDependencies": { "typescript": "5.9.3" }
+    },
+    "@poly/d": {
+      "devDependencies": { "typescript": "6.0.3" }
+    },
+    "@poly/e": {
+      "devDependencies": { "typescript": "6.0.3" }
+    }
+  },
+  "packages": {
+    "yocto-queue": "1.1.1"
+  }
+}

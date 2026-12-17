@@ -1,0 +1,19 @@
+{
+  "name": "@poly/d",
+  "version": "0.3.0",
+  "description": "Prototype package: one of several in its repository, with no dependencies",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./.dist/index.d.ts",
+      "default": "./.dist/index.js"
+    }
+  },
+  "files": [
+    ".dist/**/*.js",
+    ".dist/**/*.d.ts"
+  ],
+  "devDependencies": {
+    "typescript": "^6.0.0"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@poly/a",
+  "version": "2.0.0",
+  "description": "Prototype package at the top. It depends on @poly/b and @poly/e, and on @poly/c and @poly/d only through them",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./.dist/index.d.ts",
+      "default": "./.dist/index.js"
+    }
+  },
+  "files": [
+    ".dist/**/*.js",
+    ".dist/**/*.d.ts"
+  ],
+  "dependencies": {
+    "@poly/b": "^0.4.0",
+    "@poly/e": "^0.1.0",
+    "nanoid": "^5.0.0"
+  },
+  "devDependencies": {
+    "yocto-queue": "^1.0.0",
+    "typescript": "^7.0.0"
+  }
+}
