@@ -45,6 +45,9 @@ from its own lockfile, in the layout its own package manager makes.
 - **Every tree links to that place.** For each internal package that a member's
   packages declare, pgit puts a link into the member's tree. Every dependent in the
   workspace so uses the same copy.
+- **A third-party package that asks for an internal package gets the same link.**
+  A package of ours from a repository outside the polyrepo is the usual case. See
+  `versioning.spec.md`.
 - **The polycommit decides which build that is,** not a range and not a lockfile.
   So a snapshot installs, although a prerelease version never satisfies an ordinary
   range such as `^0.4.0`.

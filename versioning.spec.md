@@ -44,6 +44,34 @@ For each member:
 | `commit` | the exact revision | checkout as source; the input to the build |
 | `branch` | where a developer continues working | landing after checkout; never the build |
 
+A member is known by its path. The folder it lies in need not carry the name of its
+repository.
+
+Every member lies inside the workspace root. A repository that lies anywhere else
+on a machine is not part of the polyrepo, whatever depends on it.
+
+### A member whose repository differs between branches
+
+Two repositories can hold the same packages: a product, and a research variant of
+it that is developed apart. A name belongs to one package, so both cannot be
+members side by side.
+
+- **They are one member.** One branch of the polyrepo names one repository as the
+  member's remote, and another branch names the other. A developer picks one by
+  picking the branch.
+- **Inside one polycommit a name still belongs to one package.**
+- **A workspace that changes branch moves the checkout to the other repository's
+  commit.** One checkout can hold the history of both.
+- **A push goes to the repository that the branch names.**
+- **Each builds to its own content.** The digests differ, so the snapshot versions
+  differ, and nothing of one is ever served as the other.
+- **Only a release line publishes.** A variant on another branch is installed as
+  snapshots, and takes no stable number of the package.
+- **Source is held and withheld per repository.** A developer who can clone one of
+  the two holds the member as source on that branch, and as a package on the other.
+- **pgit does not merge the two,** unless they share history. See
+  `channels.spec.md`.
+
 Once for the whole polycommit:
 
 - The **toolchain coordinate**: the exact versions of Node, each protection tool
@@ -416,6 +444,27 @@ it does when it is cloned alone.
 A change to the toolchain coordinate is a new polycommit too. It changes the inputs
 of every member, and they are built again when next needed.
 
+### A package of ours from outside the polyrepo
+
+A package can be ours and still come from a repository that is not a member. To the
+polyrepo it is a third-party package.
+
+- **Its own repository builds and publishes it,** by its own means. pgit neither
+  builds it nor gives it a version.
+- **A member declares a range for it, and the member's lockfile pins it,** like any
+  third-party package. No path leads to its repository.
+- **It can lie in the private registry,** beside the internal packages. Its name is
+  not an internal name.
+- **Where it asks for a package that the polyrepo holds, it gets the polyrepo's
+  build.** A workspace has one copy of each internal package, whoever asks for it.
+  The range it declares for that package chooses nothing inside a workspace.
+- **Nothing builds it again when an internal package it uses changes.** It runs
+  against what the polyrepo holds. Only the tests of the members that use it show a
+  break.
+- **Nobody but the build service publishes under an internal name.** The private
+  registry refuses it, so a repository outside cannot bring in a second package
+  under a name the polyrepo holds.
+
 ## What is kept
 
 | Thing | Where | For how long |
@@ -473,6 +522,10 @@ has the same content as the snapshot it was created from, so it has the same map
 - **A range that only an unpublished version meets.** The range would be honest at
   once. But the member would not install alone until that version is published,
   and its own package manager could not change its lockfile in that time.
+- **A repository as a member for the sake of one of its packages.** All its packages
+  would become internal names, and it would have to build as a whole on the build
+  service. One package that members need is published by its repository and used
+  as a third-party package.
 - **Third-party versions recorded in the polycommit,** apart from the members. A
   member would get one set of packages alone and another in the polyrepo.
 - **A developer's machine building what others install.** Its toolchain is not

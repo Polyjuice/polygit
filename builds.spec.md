@@ -11,7 +11,7 @@ run in a workspace and on the build service.
 |---|---|
 | **Member** | One repository of the polyrepo. |
 | **Package** | The root of a member, or a folder that the member lists as a package. A member holds one or more. |
-| **Reads** | A member reads a package of another member when one of its own packages needs it to run or to build, directly or through other packages. |
+| **Reads** | A member reads a package of another member when one of its own packages needs it to run or to build, directly or through other packages, third-party ones included. |
 | **Build** | One run of a member's own `build` script. |
 | **Built files** | What a build writes into the member's checkout: the files git ignores there, apart from installed packages. |
 | **Fingerprint** | A hash of everything one build is made from. |
@@ -40,7 +40,7 @@ polyrepo.
 
 | A member states, in the ordinary way | pgit works out |
 |---|---|
-| which of its folders are packages, in the `workspaces` list of its root `package.json` | |
+| which of its folders are packages, in the list its own package manager reads | |
 | `"private": true` on a package that is not published | |
 | `"access": "public"` on a package that people outside install | |
 | each package's dependencies, in its `package.json` | the order members build in, and which build at the same time |
@@ -54,7 +54,10 @@ polyrepo.
 A member's packages are:
 
 - its root, where the root has a `package.json`;
-- every folder that this root `package.json` lists under `workspaces`.
+- every folder the member lists as a package, in the list its own package manager
+  reads. For npm that is `workspaces` in the root `package.json`. For pnpm it is
+  `pnpm-workspace.yaml`. A pattern in the list means what that package manager
+  takes it to mean.
 
 A package marked `"private": true` is not published and is not built for anyone
 else. The root of a member that only holds other packages is usually marked so.

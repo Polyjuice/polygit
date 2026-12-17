@@ -313,6 +313,8 @@ same change that breaks compatibility, not before it.
     ones stay installable.
   - It answers for every internal name itself, and never passes one on to the
     public registry.
+  - It also holds packages of ours from repositories outside the polyrepo. To the
+    polyrepo those are third-party packages.
 - **The public npm registry** is where public packages also go. Only the build
   service can publish there.
 - **burpanet** carries what pgit and the build service say to each other. The build
@@ -374,6 +376,8 @@ A workspace follows one channel, and its developer can switch at any time.
   build, and nothing on cold fails to build.
 - **A channel is not a branch.** A branch is a separate line of work that someone
   has to merge. A channel is a view of one line, and every branch has both.
+- **A branch can name another repository for a member.** A product and a research
+  variant that hold the same packages are one member, on two branches.
 - **Stable versions and releases come from tested polycommits only.**
 
 The cost is that one broken push holds the cold tip back for everyone on that
