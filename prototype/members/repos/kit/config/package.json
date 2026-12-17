@@ -1,0 +1,8 @@
+{
+  "name": "@poly/config",
+  "version": "0.2.0",
+  "description": "Prototype package with nothing to build: a compiler configuration that another member builds with",
+  "files": [
+    "tsconfig.strict.json"
+  ]
+}

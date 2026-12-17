@@ -1,0 +1,27 @@
+{
+  "name": "@poly/e",
+  "version": "0.1.0",
+  "description": "Prototype package whose build is more than its compiler",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./.dist/index.d.ts",
+      "default": "./.dist/index.js"
+    },
+    "./banner": {
+      "types": "./.dist/banner.d.ts",
+      "default": "./.dist/banner.js"
+    }
+  },
+  "files": [
+    ".dist/**/*.js",
+    ".dist/**/*.d.ts"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node tools/write-banner.mjs"
+  },
+  "dependencies": {
+    "@poly/d": "^0.3.0",
+    "yocto-queue": "^1.0.0"
+  }
+}

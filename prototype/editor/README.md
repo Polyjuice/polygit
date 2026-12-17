@@ -1,5 +1,9 @@
 # Prototype: what the editor sees
 
+> This prototype compared ways to give an editor the source of other members. The
+> design now gives the editor nothing: each member keeps its own configuration. See
+> `workspace-root.spec.md`.
+
 This prototype compares five ways of telling TypeScript where the other members of
 a workspace are, and measures what each gives in the editor and in the build.
 

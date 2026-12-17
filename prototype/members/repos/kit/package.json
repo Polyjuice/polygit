@@ -1,0 +1,17 @@
+{
+  "name": "@poly/kit",
+  "version": "0.0.0",
+  "description": "The root of a member with several packages. It lists them, holds their compiler and builds them in its own order. It is not published itself",
+  "private": true,
+  "workspaces": [
+    "d",
+    "e",
+    "config"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.0"
+  }
+}

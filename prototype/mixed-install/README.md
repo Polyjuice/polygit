@@ -1,5 +1,8 @@
 # Prototype: one polycommit, every mix of source and package
 
+> This prototype tested an earlier shape of the design: one pnpm install over a
+> workspace, pinned by overrides. The design now follows `prototype/members/`.
+
 This prototype answers one question: can pnpm install the same thing in every
 workspace, whichever members are held as source? The design is in
 `workspace-root.spec.md`. The code that generates a workspace is in

@@ -1,5 +1,9 @@
 # Prototype: TypeScript and import maps in every mix
 
+> This prototype tested an earlier shape of the design: one pnpm install over a
+> workspace and one compiler run across members. The design now follows
+> `prototype/members/`. Its import map generator is still what the design describes.
+
 This prototype answers three questions about a workspace whose members are written
 in TypeScript and run without a bundler:
 

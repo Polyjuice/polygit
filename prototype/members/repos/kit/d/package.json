@@ -1,0 +1,19 @@
+{
+  "name": "@poly/d",
+  "version": "0.3.0",
+  "description": "Prototype package: one of several in its member. It names no compiler, because its member's root does",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./.dist/index.d.ts",
+      "default": "./.dist/index.js"
+    }
+  },
+  "files": [
+    ".dist/**/*.js",
+    ".dist/**/*.d.ts"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

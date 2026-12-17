@@ -1,5 +1,9 @@
 # Prototype: every package builds itself
 
+> This prototype tested an earlier shape of the design: pgit worked out each
+> package's build command, and one pnpm install covered a workspace. The design now
+> follows `prototype/members/`.
+
 This prototype checks that pgit can work out how to build a polyrepo from its
 repositories alone, and that the result can be relied on.
 
