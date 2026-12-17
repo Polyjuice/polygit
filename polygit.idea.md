@@ -130,6 +130,9 @@ How a package is built is its member's business. pgit decides only when.
 - **What is not declared is not there.** The worked-out order is only right if
   every dependency is declared. An undeclared one therefore makes the build fail,
   in a workspace and on the build service.
+- **Native code is built per platform, by the build service.** A package with
+  native code comes as one package per platform, and its main package picks the one
+  that fits the machine. Nothing is compiled when a package is installed.
 
 Details are in `builds.spec.md`.
 
@@ -376,6 +379,8 @@ to each other, never to the main checkout.
   them.**
 - **A build is decided by its inputs,** never by a timestamp or an event.
 - **An undeclared dependency makes a build fail.**
+- **Installing compiles nothing.** Native code is compiled by the build service,
+  once per platform.
 - **Lacking source is a normal state.** Nothing fails because a developer cannot
   clone a member.
 - **Withheld source stays withheld.** Nothing a developer receives contains source
@@ -438,6 +443,9 @@ to each other, never to the main checkout.
   differently in a workspace than on the build service.
 - **A build order kept by hand,** in a script or a project file. It repeats what the
   packages' dependencies already say.
+- **Compiling native code when a package is installed.** The package would carry
+  its native source, the compiled files would be covered by no digest, and every
+  machine would need a compiler.
 - **npm as the package manager.** It copies every package into every workspace, and
   its flat `node_modules` lets a member import what it never declared.
 - **A registry where reading a package follows access to its repository.** Withheld
@@ -446,8 +454,8 @@ to each other, never to the main checkout.
 ## Open questions
 
 - **Whether CI reverts a push that broke a branch,** or only says which one it was.
-- **How a package is built whose build depends on the machine,** such as one with
-  native code.
+- **How a package with native code says which of its files are compiled per
+  platform,** and whether the compiler for them is part of the recorded toolchain.
 - **How the build service confines a build** to the files it is given.
 
 ## See also

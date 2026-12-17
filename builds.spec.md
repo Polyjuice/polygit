@@ -83,7 +83,6 @@ A stated script has a cost, because pgit cannot know what it reads.
 
 - It is fingerprinted by every built file of the packages it reads, so it is built
   again whenever any of those changes.
-- The machine counts as one of its inputs.
 - The compiler's list of the files it read cannot be checked for it.
 
 ## Order
@@ -115,6 +114,7 @@ The fingerprint of a build is a hash of:
 - the recorded third-party packages it reaches, with their checksums, its compiler
   among them;
 - the versions of Node and of pgit;
+- the platform, for a package that differs by platform;
 - for every internal package it reads, the name of what the build reads of it.
 
 The rules behind it:
@@ -182,6 +182,33 @@ A build command is code from a member, and it runs on the one machine that holds
 all the source. Building each package alone is what keeps one member's build from
 reading another member's source.
 
+## Packages that differ by platform
+
+A package with native code is compiled for one operating system and one processor
+at a time.
+
+- **It states the platforms it supports,** in the `os` and `cpu` fields of its
+  `package.json`.
+- **The build service builds it once for every platform it states,** on a builder
+  of that platform. The platform is part of the fingerprint of such a build.
+- **Each build gives a package of its own,** named after the package and the
+  platform, such as `burpanet-nodejs-darwin-arm64`. It holds the files compiled
+  for that platform, and states the one platform it fits.
+- **The main package picks the right one.** It carries the package's own name and
+  holds what is the same on every platform. It names the per-platform packages as
+  optional dependencies, at their exact versions, and loads the one that fits the
+  machine. An install brings that one and skips the others.
+- **They are published together, at one version,** as a lockstep group. See
+  `versioning.spec.md`.
+- **Nothing is compiled when a package is installed.** No internal package has an
+  install script. So no package carries native source, every compiled file has a
+  digest, and a machine that only installs needs no compiler.
+- **A workspace fetches the build for its own platform,** like any other build. A
+  developer who changes native source builds it on their own machine, for their own
+  platform.
+- **A package that states no platform builds to the same files on every machine.**
+  The machine is no part of its fingerprint.
+
 ## An undeclared dependency fails
 
 A worked-out order is only right if every dependency is declared. So no declaration
@@ -238,6 +265,9 @@ on the service.
   watching.
 - **Fingerprinting a dependency by its source.** Every change would build
   everything above it, also when the built files came out the same.
+- **Compiling native code when a package is installed.** The package would carry
+  its native source, the compiled files would be covered by no digest, and every
+  machine would need a compiler.
 - **Build-time dependencies that count for tests only.** A package could then name
   a sibling for its tests and be named by it. But no internal package could be a
   tool or a configuration for another, and an internal build-time dependency would
