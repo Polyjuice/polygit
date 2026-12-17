@@ -269,8 +269,6 @@ export function createPolyrepo({ lab, here, work, repos }) {
       JSON.stringify({
         rules: RULES,
         node: process.version,
-        // What a stated script does is not known, so the machine counts as an input.
-        machine: pkg.kind === "script" ? `${process.platform}-${process.arch}` : "any",
         own,
         shared,
         command: pkg.command,

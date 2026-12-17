@@ -137,8 +137,8 @@ file is watched.
 - **Real isolation.** The simulated build service limits which files are present.
   It does not block the network, clean the environment or confine the process. A
   build in a workspace is not confined at all.
-- **Builds that depend on the machine,** such as native code. The machine is part
-  of the fingerprint of a stated script, and nothing here tests that.
+- **Packages that differ by platform,** such as one with native code. No fixture
+  has one, and nothing here builds for a second platform.
 - **Two machines.** Everything runs on one, so equal fingerprints across operating
   systems are assumed.
 - **A file changed while its package is being built,** and built files edited by
