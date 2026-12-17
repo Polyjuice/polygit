@@ -448,8 +448,6 @@ to each other, never to the main checkout.
 - **Whether CI reverts a push that broke a branch,** or only says which one it was.
 - **How a package is built whose build depends on the machine,** such as one with
   native code.
-- **Whether a build-time dependency on another internal package counts for the
-  order of builds.** Some are needed only by a package's tests.
 - **How the build service confines a build** to the files it is given.
 
 ## See also

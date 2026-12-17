@@ -11,7 +11,7 @@ on the build service.
 |---|---|
 | **Member** | One repository of the polyrepo. |
 | **Package** | The root of a member, or a folder that the member lists as a package. A member holds one or more. |
-| **Reads** | A package reads another when it depends on it, directly or through other packages. |
+| **Reads** | A package reads another when it needs it to run or to build, directly or through other packages. |
 | **Build command** | What turns a package's source into the files of its artifact. |
 | **Fingerprint** | A hash of everything one build is made from. |
 | **Stamp** | The fingerprint of a build, kept beside its built files in a workspace. |
@@ -66,6 +66,9 @@ else. The root of a member that only holds other packages is usually marked so.
   package's directory.
 - **A package whose build is more than its compiler states a `build` script** in its
   `package.json`. The script replaces the worked-out command, for that package only.
+- **A package with neither has nothing to build.** Its artifact is made of its
+  committed files. A build configuration that several members share is such a
+  package.
 - **Every package has its own compiler.** The compiler is an ordinary build-time
   dependency, pinned per package in the third-party set like any other. Two packages
   can be on different compiler versions, and an upgrade touches one at a time.
@@ -90,9 +93,16 @@ A stated script has a cost, because pgit cannot know what it reads.
   With `a` and `c` held as source and `b` between them as a package, `c` is built
   before `a`. The other way round, the declarations of `c` are missing when `a` is
   compiled, and the compiler can accept code in `a` that is wrong.
+- **What a package needs for building counts like what it needs to run.** A package
+  that names another internal package among its build-time dependencies is built
+  after it. A third-party build-time dependency, such as the compiler, is an input
+  of the build already, and an internal one is no different. A shared build
+  configuration and a code generator are such packages.
 - **Packages that do not read each other are built at the same time.**
-- **Packages may not read each other in a circle.** The rule is on packages. Two
-  members may each hold a package that the other's needs.
+- **Packages may not read each other in a circle.** A circle that closes only
+  through a build-time dependency is one too: neither package can be built first.
+  It is refused before anything is built. The rule is on packages. Two members may
+  each hold a package that the other's needs.
 
 ## The fingerprint
 
@@ -124,6 +134,10 @@ The rules behind it:
   therefore fingerprinted by those, and a change to the implementation of a
   dependency does not build it again. A package with a stated script is
   fingerprinted by all the built files of what it reads.
+- **What a package needs for building counts whole.** A tool or a configuration
+  acts through all of its files, not through declarations. A build-time dependency
+  is therefore fingerprinted by all its files, and so is everything it needs to
+  run.
 - **The same in both places.** The build service and a workspace use the same
   rules. An unchanged checkout therefore has the fingerprint of the build the
   service made.
@@ -224,5 +238,9 @@ on the service.
   watching.
 - **Fingerprinting a dependency by its source.** Every change would build
   everything above it, also when the built files came out the same.
+- **Build-time dependencies that count for tests only.** A package could then name
+  a sibling for its tests and be named by it. But no internal package could be a
+  tool or a configuration for another, and an internal build-time dependency would
+  mean something else than a third-party one.
 - **Trusting the declared dependencies.** A missing declaration would give a wrong
   order that works by luck on one machine.
