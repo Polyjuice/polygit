@@ -12,10 +12,11 @@ in `channels.spec.md`.
 | **Polyrepo** | The shared set of member repositories, together with the meta-repository that records how they fit together. It has branches, a main line and releases. |
 | **Workspace** | One copy of a polyrepo on one machine: a folder holding the `.polygit/` checkout, the members held as source, the other members as installed packages, and the generated root. A worktree set and a preview are workspaces too. |
 | **Polycommit** | A commit in the meta-repository. It names the exact commit of every member. |
-| **Artifact** | The package built from one member at one polycommit. |
+| **Package** | What a member publishes: a directory with a `package.json` that is not marked private. A member holds one or more. |
+| **Artifact** | A package as built at one polycommit. |
 | **Digest** | The identity of an artifact's content, independent of the version it carries. |
 | **Build service** | pgit running on a server that holds the source of every member. It builds artifacts on request and is the only thing that publishes. |
-| **Build record** | The permanent note of one build: its inputs, digest, version and checksum. |
+| **Build record** | The permanent note of one build: the fingerprint of its inputs, its digest, version and checksum. |
 | **Snapshot version** | An automatic prerelease version such as `3.5.0-dev.9f3a2c1`. Named from the digest. Lives in the build service's cache, never in the registry. |
 | **Stable version** | A plain semver version such as `3.5.0`. Created only by `pgit publish` or `pgit release`. The only kind in the registry. |
 | **Release line** | A branch of the meta-repository whose polycommits may be published and released, such as `main`. |
@@ -25,6 +26,10 @@ in `channels.spec.md`.
 A workspace is to a polyrepo what a clone is to a git repository. The package
 manager's own word "workspace" is narrower: a root `package.json` that links local
 packages. Here the word always means the whole folder.
+
+Artifacts, digests and versions belong to a package. Most members hold one package,
+and this document then says "member" for both. Where a member holds several, what
+is said here about building, versions and publishing holds for each of its packages.
 
 ## What a polycommit records
 
@@ -38,24 +43,29 @@ For each member:
 
 Once for the whole polycommit:
 
-- The **toolchain coordinate**: the exact versions of Node, the package manager, the
-  compiler, each protection tool with its settings, and pgit.
+- The **toolchain coordinate**: the exact versions of Node, the package manager,
+  each protection tool with its settings, and pgit.
 - The **third-party set**: every third-party package that any member needs to run or
   to build, each with its exact version and checksum, and for every dependent the
-  version that each of its dependencies resolves to. See `workspace-root.spec.md`.
+  version that each of its dependencies resolves to. A package's compiler is one of
+  its build-time dependencies. See `workspace-root.spec.md`.
 
-Two polycommits with the same member commits and different compilers are different
-builds, and the record says so.
+Two polycommits with the same member commits and a different compiler for some
+package are different builds of that package, and the record says so.
 
 ## What determines an artifact
 
 An artifact's content is a function of three things and nothing else:
 
-1. the member's commit;
-2. the toolchain coordinate;
-3. the artifacts of the packages it depends on, internal and third-party.
+1. the member's commit: the package's own files, and the files its member shares
+   between its packages;
+2. the toolchain coordinate, and the package's build command;
+3. the artifacts of the packages it depends on, internal and third-party, its
+   compiler among them.
 
-These three are the **inputs** of a build. Four things follow.
+These three are the **inputs** of a build. One hash names them all, the build's
+**fingerprint**. `builds.spec.md` says what goes into it and how a build is decided
+from it. Four things follow.
 
 - **An artifact is well defined before it is built.** This is what allows building
   on demand: asking later gives the same result as building at once.
@@ -66,7 +76,9 @@ These three are the **inputs** of a build. Four things follow.
   never through the form of its code. Protection rewrites code and leaves
   declarations alone. So a member builds to the same output against a dependency's
   protected package as against that dependency's source. This is what lets a
-  developer's rebuild match the build service's bytes in a mixed workspace.
+  developer's rebuild match the build service's bytes in a mixed workspace. A
+  package that states its own build script is the exception: what it reads of a
+  dependency is not known.
 - **Uncommitted edits are outside the function.** The guarantee is for a clean tree.
 
 ## Content identity
@@ -93,8 +105,8 @@ it: a developer who pulls, or CI when it tests a polycommit.
 polycommit. Only a pushed polycommit can be asked for, because the service must be
 able to fetch it and the member commits it names.
 
-**The lookup.** The service works out the inputs of that build. If a build record
-with the same inputs exists, the artifact is served from the cache. Two polycommits
+**The lookup.** The service works out the fingerprint of that build. If a build
+record with the same fingerprint exists, the artifact is served from the cache. Two polycommits
 that do not differ in a member's inputs therefore share one build of it.
 
 **The build.** Otherwise the service builds: first any dependencies that are not
@@ -267,7 +279,7 @@ commit.
 The third-party set is the same for every mix of source and package. A workspace
 installs the part of it that it needs, at exactly the recorded versions: a packaged
 member brings its runtime dependencies, and a source member also brings what it
-needs to build. Changing which members are held as source never changes what a
+needs to build, its compiler included. Changing which members are held as source never changes what a
 dependent gets for a third-party name. How a workspace is made to install exactly
 this is in `workspace-root.spec.md`.
 

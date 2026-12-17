@@ -14,6 +14,11 @@ Two words name its two sides.
   other members as installed packages. A workspace is to a polyrepo what a clone is
   to a git repository.
 
+A **member** is one repository of the polyrepo. It holds one **package** or several.
+Source is committed, held and withheld by member. Building, versions and publishing
+go by package. Most members hold one package, and the text then says "member" for
+both.
+
 Everything rests on one record. A **polycommit** is a commit in the meta-repository
 that names the exact commit of every member repository. Everything a build depends
 on is recorded there, so the package for any member at any polycommit is well
@@ -50,6 +55,8 @@ that is absent.
 8. **No waste.** Nothing is built, published or stored unless someone needs it.
 9. **Early or tested, by choice.** A developer follows a branch as it is pushed, or
    only as far as it has passed CI.
+10. **Every member builds its own way,** with its own command and its own compiler
+    version. No build runs across members.
 
 ## The polycommit
 
@@ -57,9 +64,9 @@ A polycommit records:
 
 - the members: the path and origin of each repository;
 - the exact commit of each member, and the branch a developer lands on there;
-- the toolchain: Node, the package manager, the compiler, the protection tools, and
-  pgit itself;
-- the exact third-party packages, and which version of each every dependent gets.
+- the toolchain: Node, the package manager, the protection tools, and pgit itself;
+- the exact third-party packages, compilers among them, and which version of each
+  every dependent gets.
 
 That is everything needed to build every member. The commit is the only exact
 coordinate. A branch moves, so it says where a developer continues working and is
@@ -69,7 +76,7 @@ never what a build resolves through.
 
 - **Source.** The repository is checked out under the workspace root, linked into
   the workspace and built locally.
-- **Package.** The member is installed as a package built from the recorded commit.
+- **Package.** The member's packages are installed, built from the recorded commit.
   No source is present.
 
 Which members a developer holds as source is a local choice and is never committed.
@@ -100,6 +107,28 @@ This has two costs. The first person to need a member at a new polycommit waits 
 its build. And nothing shows that a polycommit builds until something asks for it.
 Both fall on the hot channel only (see "Hot and cold"). Everything on cold was built
 when CI tested it.
+
+## Every package builds itself
+
+How a package is built is its member's business. pgit decides only when.
+
+- **Its own command, its own compiler.** A package is built by the compiler it names
+  among its dependencies, or by a build script it states where its build is more
+  than the compiler. Two packages can be on different compiler versions. pgit never
+  runs one build across packages.
+- **The same build in both places.** A workspace builds a package with the command
+  the build service uses.
+- **Nothing that can be worked out is committed.** Which packages there are, the
+  order they build in and what can run at the same time all follow from what the
+  repositories already say. A hand-kept copy would go wrong without anyone noticing.
+- **A build is decided by what it is made from.** Every build has a fingerprint of
+  all its inputs. A package is built when something needs it and no build with its
+  fingerprint exists. No timestamp and no file-watcher event decides anything.
+- **What is not declared is not there.** The worked-out order is only right if
+  every dependency is declared. An undeclared one therefore makes the build fail,
+  in a workspace and on the build service.
+
+Details are in `builds.spec.md`.
 
 ## The same result either way
 
@@ -135,9 +164,11 @@ against members the developer cannot see.
 
 ## Fast
 
-Source members are linked, not installed, and are rebuilt incrementally. Running
-code never waits for a build on a server or for a publish. Git operations run across
-members in parallel.
+Members held as source are linked, not installed. A package is built again only when
+what it is made from has changed, and independent packages build at the same time. A
+package the build service has already built is fetched instead of built, so a new
+workspace compiles nothing. Running code never waits for a publish. Git operations
+run across members in parallel.
 
 ## Versions and releases
 
@@ -229,8 +260,11 @@ same change that breaks compatibility, not before it.
 - **burpanet** carries what pgit and the build service say to each other. The build
   service is a burpanet host, and pgit sends it requests. It is what we use between
   processes and machines everywhere else.
-- **TypeScript's own build mode** compiles the members held as source: one run over
-  all of them, in dependency order, redoing only what a change touches.
+- **TypeScript's language server** shows the editor the source of every other
+  package held as source, through a configuration that pgit generates. Building is
+  not its job. Every package is built by its own compiler.
+- **git** names content. The fingerprint of a build uses the names git already has
+  for a package's files.
 
 ## Withheld source stays withheld
 
@@ -325,10 +359,16 @@ to each other, never to the main checkout.
   nothing.
 - **A dropped build can always be built again,** and must come out identical.
 - **One copy of each internal package** in a workspace, however its members are held.
-- **A member names packages, never paths.** Its own `package.json` lists internal
-  dependencies as ordinary packages. The workspace root, which pgit generates from
-  the polycommit, decides between source and package. No `file:../x` appears in a
-  member.
+- **Nothing committed in a member names a path.** A package's `package.json` lists
+  internal dependencies as ordinary packages, and its build configuration names no
+  other package. What pgit generates from the polycommit decides between source and
+  package. No `file:../x` appears in a member.
+- **A package is built by its own command,** the same in a workspace and on the
+  build service.
+- **Nothing that can be worked out from the repositories is committed to any of
+  them.**
+- **A build is decided by its inputs,** never by a timestamp or an event.
+- **An undeclared dependency makes a build fail.**
 - **Lacking source is a normal state.** Nothing fails because a developer cannot
   clone a member.
 - **Withheld source stays withheld.** Nothing a developer receives contains source
@@ -386,6 +426,11 @@ to each other, never to the main checkout.
 - **One committed lockfile for all workspaces.** A lockfile says which packages are
   local, so every mix of source and package has its own. The polycommit records the
   resolutions, and each workspace's root is generated from them.
+- **One build run across all members,** such as TypeScript's build mode over a whole
+  workspace. It forces one compiler version on every product, and builds a package
+  differently in a workspace than on the build service.
+- **A build order kept by hand,** in a script or a project file. It repeats what the
+  packages' dependencies already say.
 - **npm as the package manager.** It copies every package into every workspace, and
   its flat `node_modules` lets a member import what it never declared.
 - **A registry where reading a package follows access to its repository.** Withheld
@@ -394,12 +439,19 @@ to each other, never to the main checkout.
 ## Open questions
 
 - **Whether CI reverts a push that broke a branch,** or only says which one it was.
+- **How a package is built whose build depends on the machine,** such as one with
+  native code.
+- **Whether `pgit version` and `pgit publish` name a member or one of its packages,**
+  where a member holds several.
+- **How the build service confines a build** to the files it is given.
 
 ## See also
 
 - `versioning.spec.md`: building on demand, content identity, how versions are
   assigned, publishing and releases.
 - `channels.spec.md`: the hot and cold tips, what CI does, and pull, push and merge.
-- `workspace-root.spec.md`: what pgit generates so that every mix installs, builds
-  and resolves the same.
+- `builds.spec.md`: how the packages are found, how each is built, how a build is
+  decided, and what makes an undeclared dependency fail.
+- `workspace-root.spec.md`: what pgit generates so that every mix installs and
+  resolves the same, and what the editor is given.
 - `protection.idea.md`: opt-in minification and obfuscation of a member's package.
