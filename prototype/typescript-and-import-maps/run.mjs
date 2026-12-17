@@ -17,7 +17,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createLab, edgesOf, listFiles, parseArguments, sha512 } from "../lib/polyrepo.mjs";
+import { createLab, edgesOf, parseArguments } from "../lib/polyrepo.mjs";
+import { buildArtifact, differencesFromPackage, generateTypeScriptProjects, tsc as compile, writeJson } from "./build.mjs";
 import { generateImportMap, resolveThroughImportMap, specifiersIn } from "./import-map.mjs";
 
 const USAGE = "Usage: node run.mjs [--work <dir>] [--source-pin link|workspace] [--paths relative|absolute]";
@@ -42,63 +43,7 @@ const lab = createLab({
   paths: options.paths,
 });
 
-const writeJson = (file, value) => {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
-};
-const tsc = (root, tscArguments) => lab.run(join(root, "node_modules", ".bin", "tsc"), tscArguments, { cwd: root });
-
-// ---------------------------------------------------------------------------------------
-// The build service, reduced to its essentials. A member is built from its recorded
-// commit, against the packages of the members it depends on, with its own tsconfig.
-// ---------------------------------------------------------------------------------------
-
-function build(member, thirdParty) {
-  const buildOnce = (label) => {
-    const mix = { name: `${member.name}-${label}`, source: new Set([member.name]) };
-    const root = lab.generateWorkspace(mix, thirdParty, { area: "builds", only: [member.name, ...member.needs] });
-    lab.install(root);
-    tsc(root, ["-p", join(member.name, "tsconfig.json")]);
-    return join(root, member.name);
-  };
-  const directory = buildOnce("first");
-  // The digest ignores the version, so it can be taken from a pack under the declared one.
-  const digest = lab.digestOf(lab.pack(directory, member.declared));
-  const version = lab.versionFor(member, digest);
-  const first = lab.pack(directory, version);
-  const second = lab.pack(buildOnce("again"), version); // a rebuild after eviction
-  return {
-    digest,
-    version,
-    integrity: sha512(first),
-    tarball: lab.store(member, first, version),
-    files: [...lab.filesOf(first).keys()],
-    rebuildIsIdentical: sha512(first) === sha512(second),
-  };
-}
-
-// ---------------------------------------------------------------------------------------
-// Generated for TypeScript: one project per member held as source, outside the member.
-// Each extends the member's own tsconfig and adds what only the workspace knows: which
-// of the member's dependencies are also held as source.
-// ---------------------------------------------------------------------------------------
-
-function generateTypeScriptProjects(mix, root) {
-  const directory = join(root, ".polygit", "typescript");
-  const sources = MEMBERS.filter((member) => mix.source.has(member.name));
-  for (const member of sources) {
-    writeJson(join(directory, `${member.name}.json`), {
-      extends: `../../${member.name}/tsconfig.json`,
-      compilerOptions: { tsBuildInfoFile: `./${member.name}.tsbuildinfo` },
-      references: member.needs.filter((name) => mix.source.has(name)).map((name) => ({ path: `./${name}.json` })),
-    });
-  }
-  writeJson(join(directory, "tsconfig.json"), {
-    files: [],
-    references: sources.map((member) => ({ path: `./${member.name}.json` })),
-  });
-  return join(".polygit", "typescript", "tsconfig.json");
-}
+const tsc = (root, tscArguments) => compile(lab, root, tscArguments);
 
 // ---------------------------------------------------------------------------------------
 // Running the program: in Node, and in a browser through the generated import map
@@ -246,7 +191,7 @@ async function verify(mix, root, thirdParty) {
 
   // One incremental build over all the members held as source.
   if (mix.source.size) {
-    const project = generateTypeScriptProjects(mix, root);
+    const project = generateTypeScriptProjects(MEMBERS, mix, root);
     let started = Date.now();
     let failure = "";
     try {
@@ -263,18 +208,8 @@ async function verify(mix, root, thirdParty) {
 
     // Building from source must give exactly the files of the package.
     for (const member of MEMBERS.filter(isSource)) {
-      const packaged = lab.filesOf(member.artifact.tarball);
-      const differing = [...packaged.keys()].filter(
-        (file) => file !== "package.json" &&
-          !(existsSync(join(root, member.name, file)) && readFileSync(join(root, member.name, file)).equals(packaged.get(file))),
-      );
-      const built = listFiles(join(root, member.name, ".dist"), ".dist").filter((file) => /\.(js|d\.ts)$/.test(file));
-      const extra = built.filter((file) => !packaged.has(file));
-      check(
-        `${member.pkg} built from source has the same files as its package`,
-        !differing.length && !extra.length,
-        [...differing.map((file) => `differs: ${file}`), ...extra.map((file) => `not in the package: ${file}`)].join("\n"),
-      );
+      const differences = differencesFromPackage(lab, member, root);
+      check(`${member.pkg} built from source has the same files as its package`, !differences.length, differences.join("\n"));
     }
   }
 
@@ -378,7 +313,7 @@ console.log(`  ${lab.neededThirdParty(allSource, thirdParty).join(", ")}\n`);
 console.log("Artifacts (each built from its recorded commit, against the packages it depends on):");
 let failures = 0;
 for (const member of MEMBERS) {
-  member.artifact = build(member, thirdParty);
+  member.artifact = buildArtifact(lab, member, thirdParty);
   const { version, digest, rebuildIsIdentical, files } = member.artifact;
   const leaks = files.filter((file) => /\.map$|\.ts$/.test(file) && !file.endsWith(".d.ts"));
   if (!rebuildIsIdentical || leaks.length) failures++;
@@ -439,7 +374,7 @@ for (const [label, mix] of [["all members held as source", mixes.at(-1)], ["only
   try {
     const root = lab.generateWorkspace(mix, thirdParty, { directory: `control-breaking-change-${mix.name}` });
     lab.install(root);
-    const project = generateTypeScriptProjects(mix, root);
+    const project = generateTypeScriptProjects(MEMBERS, mix, root);
     tsc(root, ["-b", project]);
     breakC(root);
     let compiler = "compiles";
