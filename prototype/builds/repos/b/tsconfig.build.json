@@ -1,4 +1,5 @@
 {
+  "extends": "@poly/config/tsconfig.strict.json",
   "compilerOptions": {
     "target": "ES2022",
     "module": "NodeNext",
@@ -9,9 +10,7 @@
     "outDir": "./.dist",
     "declaration": true,
     "declarationMap": true,
-    "sourceMap": true,
-    "strict": true,
-    "skipLibCheck": true
+    "sourceMap": true
   },
   "include": ["src/**/*.ts"]
 }

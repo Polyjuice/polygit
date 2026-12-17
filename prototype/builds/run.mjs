@@ -4,7 +4,7 @@
 // not declared makes a build fail, that a build happens when its inputs changed and only
 // then, and that a build the service already made is fetched instead of made again.
 //
-//   node run.mjs [--work <dir>] [--only mixes,need,undeclared,fresh,order,forgotten]
+//   node run.mjs [--work <dir>] [--only mixes,need,undeclared,fresh,order,forgotten,circle]
 //
 // PNPM_CMD chooses the pnpm to drive. Nothing outside --work is written. The only
 // network use is the public npm registry, for the packages in recorded-third-party.json.
@@ -17,7 +17,7 @@ import { startEditor } from "../editor/lsp.mjs";
 import { createLab, parseArguments } from "../lib/polyrepo.mjs";
 import { createPolyrepo, writeJson } from "./engine.mjs";
 
-const options = parseArguments(process.argv.slice(2), "Usage: node run.mjs [--work <dir>] [--only mixes,need,undeclared,fresh,order,forgotten]");
+const options = parseArguments(process.argv.slice(2), "Usage: node run.mjs [--work <dir>] [--only mixes,need,undeclared,fresh,order,forgotten,circle]");
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WORK = resolve(options.work ?? join(tmpdir(), "pgit-builds"));
 const wants = (part) => !options.only || options.only.split(",").includes(part);
@@ -91,22 +91,25 @@ console.log(`work directory: ${WORK}\n`);
 const { thirdParty } = polyrepo.prepare();
 labMembers.push(...polyrepo.packages.map((pkg) => ({ name: pkg.name, pkg: pkg.name })));
 const byName = polyrepo.byName;
-const compilerOf = (pkg) => thirdParty.members[pkg.name].devDependencies.typescript;
+const compilerOf = (pkg) => thirdParty.members[pkg.name]?.devDependencies?.typescript;
 
 console.log("The packages that the repositories state, and what is worked out about each:");
 for (const pkg of polyrepo.packages) {
-  const reads = polyrepo.closureOf(pkg).map(short).join(", ") || "nothing";
-  console.log(
-    `  ${pkg.name.padEnd(8)} in ${pkg.path.padEnd(6)} TypeScript ${compilerOf(pkg)}  reads ${reads.padEnd(10)}  ` +
-      (pkg.kind === "script" ? `states its build: ${pkg.command}` : "its command follows from its configuration"),
-  );
+  const reads =
+    [...polyrepo.readsOf(pkg)].sort().map(([name, how]) => `${short(name)}${how === "whole" ? " (to build)" : ""}`).join(", ") || "nothing";
+  const compiler = compilerOf(pkg) ? `TypeScript ${compilerOf(pkg)}` : "no compiler";
+  const command =
+    pkg.kind === "script" ? `states its build: ${pkg.command}`
+    : pkg.kind === "none" ? "nothing to build: its files are its package"
+    : "its command follows from its configuration";
+  console.log(`  ${pkg.name.padEnd(13)}in ${pkg.path.padEnd(11)}${compiler.padEnd(18)}reads ${reads.padEnd(22)}${command}`);
 }
 const unpublished = polyrepo.everyPackage.filter((pkg) => pkg.private).map((pkg) => pkg.name);
 console.log(`  not published, because it is marked private: ${unpublished.join(", ")}`);
 console.log(`  not a package, because its repository does not list it: ${polyrepo.unlisted.join(", ")}`);
 check(
   "the packages are each repository's root and the folders it lists, and no other folder",
-  polyrepo.packages.map((pkg) => pkg.name).sort().join() === "@poly/a,@poly/b,@poly/c,@poly/d,@poly/e" &&
+  polyrepo.packages.map((pkg) => pkg.name).sort().join() === "@poly/a,@poly/b,@poly/c,@poly/config,@poly/d,@poly/e" &&
     unpublished.join() === "@poly/kit" &&
     polyrepo.unlisted.join() === "kit/examples/demo",
 );
@@ -125,7 +128,7 @@ for (const pkg of polyrepo.inOrder()) {
   if (!identical || leaks.length) failures++;
   results.service.push({ ...first, rebuildIsIdentical: identical });
   console.log(
-    `  ${pkg.name}@${first.version.padEnd(18)} fingerprint ${first.fingerprint.slice(0, 10)}  content ${first.digest.slice(0, 10)}  ` +
+    `  ${`${pkg.name}@${first.version}`.padEnd(32)} fingerprint ${first.fingerprint.slice(0, 10)}  content ${first.digest.slice(0, 10)}  ` +
       `built again: ${identical ? "identical" : "DIFFERENT"}  source or maps inside: ${leaks.length ? leaks.join(", ") : "none"}`,
   );
 }
@@ -181,7 +184,7 @@ async function verifyMix(mix) {
 
   const seen = polyrepo.runProgram(workspace);
   add("the program prints what it prints in every mix", seen.output === OUTPUT, seen.output);
-  const misplaced = polyrepo.packages.filter((pkg) => {
+  const misplaced = polyrepo.packages.filter((pkg) => seen.where[short(pkg.name)]).filter((pkg) => {
     const file = fileURLToPath(seen.where[short(pkg.name)]);
     return workspace.isSource(pkg)
       ? file !== join(realRoot, pkg.path, ".dist", "index.js")
@@ -204,7 +207,7 @@ async function verifyMix(mix) {
   add("every checkout is clean after generating and building", !dirty.length, dirty.join(", "));
 
   if (mix.source.size === REPOS.length) {
-    const wrong = sources.filter(
+    const wrong = sources.filter((pkg) => pkg.kind !== "none").filter(
       (pkg) => !lab.run(join(root, pkg.path, "node_modules", ".bin", "tsc"), ["--version"]).endsWith(` ${compilerOf(pkg)}`),
     );
     add("each package is built by the compiler recorded for it", !wrong.length, wrong.map((pkg) => pkg.name).join(", "));
@@ -273,7 +276,7 @@ if (wants("need")) {
   const cFile = join(shared.root, "c", "src", "index.ts");
   const dFile = join(shared.root, "kit", "d", "src", "index.ts");
   const rows = [];
-  rows.push(await scenario(shared, "a new workspace", undefined, { a: "built", b: "built", c: "built", d: "built", e: "built" }));
+  rows.push(await scenario(shared, "a new workspace", undefined, { a: "built", b: "built", c: "built", config: "built", d: "built", e: "built" }));
   rows.push(await scenario(shared, "nothing changed", undefined, {}));
   rows.push(
     await scenario(shared, "a file of c saved again with the same content", () => {
@@ -305,7 +308,11 @@ if (wants("need")) {
   );
   rows.push(
     await scenario(shared, "the configuration that d and e share in their repository changed", () =>
-      edit(join(shared.root, "kit", "tsconfig.base.json"), (text) => text.replace('"strict": true,', '"strict": true,\n    "newLine": "lf",')), { d: "built", e: "built" }),
+      edit(join(shared.root, "kit", "tsconfig.base.json"), (text) => text.replace('"strict": true,', '"strict": true,\n    "newLine": "lf",')), { config: "built", d: "built", e: "built" }),
+  );
+  rows.push(
+    await scenario(shared, "the configuration package that b builds with changed", () =>
+      edit(join(shared.root, "kit", "config", "tsconfig.strict.json"), (text) => text.replace('"strict": true,', '"strict": true,\n    "newLine": "lf",')), { config: "built", b: "built" }),
   );
   const broken = await scenario(shared, "a field of a type in c renamed", () => edit(cFile, renameField), { c: "built", b: "built", a: "failed" });
   rows.push(broken);
@@ -496,7 +503,7 @@ if (wants("forgotten")) {
   console.log("\nA forgotten entry (kit lists d and not e; a depends on e):");
   const fixture = join(WORK, "forgotten", "fixture");
   cpSync(join(HERE, "repos"), join(fixture, "repos"), { recursive: true });
-  edit(join(fixture, "repos", "kit", "package.json"), (text) => text.replace('"workspaces": ["d", "e"]', '"workspaces": ["d"]'));
+  edit(join(fixture, "repos", "kit", "package.json"), (text) => text.replace('"workspaces": ["d", "e", "config"]', '"workspaces": ["d", "config"]'));
   const other = createPolyrepo({ lab, here: fixture, work: join(WORK, "forgotten"), repos: REPOS.map((repo) => ({ ...repo })) });
   other.prepare(thirdParty);
   const names = other.packages.map((pkg) => pkg.name);
@@ -510,6 +517,28 @@ if (wants("forgotten")) {
   check("a workspace does not install, because a depends on a package that does not exist", outcome !== "it installs" && /@poly(\/|%2F)e/i.test(outcome), outcome);
   console.log(`        ${outcome.slice(0, 200)}`);
   results.forgotten = { packages: names, outcome };
+}
+
+// ---------------------------------------------------------------------------------------
+// A circle through what a package needs for building
+// ---------------------------------------------------------------------------------------
+
+if (wants("circle")) {
+  console.log("\nA circle (b builds with config; here config also names b among what it needs for building):");
+  const fixture = join(WORK, "circle", "fixture");
+  cpSync(join(HERE, "repos"), join(fixture, "repos"), { recursive: true });
+  edit(join(fixture, "repos", "kit", "config", "package.json"), (text) =>
+    text.replace('"files"', '"devDependencies": { "@poly/b": "^0.4.0" },\n  "files"'));
+  const other = createPolyrepo({ lab, here: fixture, work: join(WORK, "circle"), repos: REPOS.map((repo) => ({ ...repo })) });
+  let outcome = "it is accepted";
+  try {
+    other.prepare(thirdParty);
+  } catch (error) {
+    outcome = error.message;
+  }
+  check("the polyrepo is refused before anything is built", /circle/.test(outcome), outcome);
+  console.log(`        ${outcome}`);
+  results.circle = outcome;
 }
 
 // ---------------------------------------------------------------------------------------

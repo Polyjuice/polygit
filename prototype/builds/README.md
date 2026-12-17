@@ -21,7 +21,7 @@ node prototype/builds/run.mjs
 | Option | Meaning |
 |---|---|
 | `--work <dir>` | where everything is built (default: a folder under the system's temporary directory) |
-| `--only <parts>` | run some parts: `mixes`, `need`, `undeclared`, `fresh`, `order`, `forgotten`, separated by commas |
+| `--only <parts>` | run some parts: `mixes`, `need`, `undeclared`, `fresh`, `order`, `forgotten`, `circle`, separated by commas |
 | `PNPM_CMD="…"` | the pnpm to drive |
 
 It needs `git`, `pnpm` and access to the public npm registry. It writes only to its
@@ -30,20 +30,25 @@ scanner of `../typescript-and-import-maps/`.
 
 ## What it sets up
 
-Four repositories (`repos/`) with five published packages:
+Four repositories (`repos/`) with six published packages:
 
 | Package | Repository | Compiler | Depends on | Its build command |
 |---|---|---|---|---|
 | `@poly/c` | `c` | TypeScript 5.9.3 | nothing | follows from its configuration |
-| `@poly/b` | `b` | TypeScript 7.0.2 | `c` | follows from its configuration |
+| `@poly/b` | `b` | TypeScript 7.0.2 | `c`, and `config` for building | follows from its configuration |
 | `@poly/a` | `a` | TypeScript 7.0.2 | `b`, `e` | follows from its configuration |
 | `@poly/d` | `kit` | TypeScript 6.0.3 | nothing | follows from its configuration |
 | `@poly/e` | `kit` | TypeScript 6.0.3 | `d` | stated: a `build` script, because it also generates a module |
+| `@poly/config` | `kit` | none | nothing | none: its files are its package |
 
 - **`kit` holds several packages.** Its root `package.json` is private and lists
-  `d` and `e`. Beside them it has a configuration file that `d` and `e` share, and
+  `d`, `e` and `config`. Beside them it has a configuration file that `d` and `e`
+  share, and
   a fixture folder with a `package.json` of its own. The fixture is not listed, so
   it is not a package, although it carries the name of one.
+- **`b` builds with a package of another repository.** Its build configuration
+  extends a file of `@poly/config`, which `b` names among its build-time
+  dependencies.
 - **`a` reaches `c` and `d` only through other packages.** It reads a field of a
   type that `c` declares, without depending on `c`.
 - **The compiler is an ordinary build-time dependency of each package.** The
@@ -76,8 +81,8 @@ Every build has a **fingerprint**: a hash of everything the build is made from.
 - the recorded third-party packages it reaches, the compiler among them;
 - the version of Node, and of the rules in `engine.mjs`;
 - for every internal package it reads: the declarations of that package's built
-  files where the command is the compiler, and all of its built files where the
-  package states a script.
+  files where the command is the compiler, and all of its files where the package
+  states a script or needs the other one for building.
 
 A package is brought up to date in three steps.
 
@@ -110,9 +115,10 @@ file is watched.
   before the packages it reads; each build gives exactly the package and the
   fingerprint of the build service; the program prints the same; asking again builds
   nothing; every checkout is clean.
-- **At the moment of need:** ten changes, and for each which packages are built.
+- **At the moment of need:** eleven changes, and for each which packages are built.
   A comment or an implementation change builds one package. A new export builds
   the packages that read it. A change with the old timestamp put back is noticed.
+  A change to the configuration package builds `b`, which builds with it.
 - **Four undeclared dependencies,** each tried in a workspace and as a commit on the
   build service. As a control, the first is tried under a root that depends on
   every package.
@@ -123,6 +129,8 @@ file is watched.
   package. As a control, `a` is built before `c`.
 - **A forgotten entry:** `kit` lists `d` and not `e`. `e` is then no package, and a
   workspace does not install, because `a` depends on it.
+- **A circle:** `config` also names `b` among what it needs for building. The
+  polyrepo is refused before anything is built.
 
 ## What it does not cover
 
@@ -135,8 +143,9 @@ file is watched.
   systems are assumed.
 - **A file changed while its package is being built,** and built files edited by
   hand afterwards.
-- **A package inside the directory of another,** and an internal package used as a
-  build tool by another.
+- **A package inside the directory of another.**
+- **An internal package that runs as a build tool of another,** such as a code
+  generator. The build-time dependency tested here is a configuration.
 - **Patterns in a `workspaces` list,** such as `packages/*`. Only folders named
   exactly are read.
 - **Changing a package's dependencies** in a workspace.

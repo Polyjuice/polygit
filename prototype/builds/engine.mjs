@@ -137,6 +137,7 @@ export function createPolyrepo({ lab, here, work, repos }) {
           manifest,
           private: Boolean(manifest.private),
           stable: Boolean(repo.stable?.includes(manifest.name)),
+          configured: has("tsconfig.build.json"),
           ...stepOf(manifest, has("tsconfig.build.json")),
         };
       });
@@ -152,25 +153,46 @@ export function createPolyrepo({ lab, here, work, repos }) {
     packages.push(...everyPackage.filter((pkg) => !pkg.private));
     thirdParty = known ?? lab.recordThirdParty();
     for (const pkg of packages) {
-      if (closureOf(pkg).includes(pkg.name)) throw new Error(`${pkg.name} depends on itself`);
+      if (inCircle(pkg)) throw new Error(`${pkg.name} is in a circle: it would have to be built before itself`);
     }
     return { thirdParty };
   }
 
   const isInternal = (name) => packages.some((pkg) => pkg.name === name);
-  const directOf = (pkg) =>
-    Object.keys({ ...pkg.manifest.dependencies, ...pkg.manifest.peerDependencies }).filter(isInternal);
+  /** The internal packages a package names: for running, and with `forBuilding` also for building. */
+  const namedBy = (pkg, forBuilding) =>
+    Object.keys({
+      ...pkg.manifest.dependencies,
+      ...pkg.manifest.peerDependencies,
+      ...(forBuilding ? pkg.manifest.devDependencies : {}),
+    }).filter(isInternal);
 
-  /** Every internal package whose files a build of this one can read, directly or through others. */
-  function closureOf(pkg) {
-    const seen = new Set();
-    const visit = (name) => {
-      if (seen.has(name)) return;
-      seen.add(name);
-      for (const next of directOf(byName(name))) visit(next);
+  /**
+   * Every internal package a build of this one can read, and how much of it. What the
+   * package needs to run is read through its declarations. What it needs for building is
+   * a tool or a configuration, so that is read whole, with everything it needs to run.
+   */
+  function readsOf(pkg) {
+    const how = new Map();
+    const visit = (name, kind) => {
+      if (how.get(name) === "whole" || how.get(name) === kind) return;
+      how.set(name, kind);
+      for (const next of namedBy(byName(name), false)) visit(next, kind);
     };
-    for (const name of directOf(pkg)) visit(name);
-    return [...seen].sort();
+    for (const name of namedBy(pkg, false)) visit(name, "declarations");
+    for (const name of namedBy(pkg, true)) {
+      if (!namedBy(pkg, false).includes(name)) visit(name, "whole");
+    }
+    return how;
+  }
+  const closureOf = (pkg) => [...readsOf(pkg).keys()].sort();
+
+  /** Whether a package would have to be built before itself, through anything a build needs. */
+  function inCircle(pkg) {
+    const seen = new Set();
+    const reaches = (name) =>
+      namedBy(byName(name), true).some((next) => next === pkg.name || (!seen.has(next) && seen.add(next) && reaches(next)));
+    return reaches(pkg.name);
   }
 
   /** Packages with what they depend on first. */
@@ -253,11 +275,11 @@ export function createPolyrepo({ lab, here, work, repos }) {
         shared,
         command: pkg.command,
         thirdParty: thirdPartyOf(pkg),
-        // The compiler reads only the declarations of what a package depends on. A stated
-        // script may read anything, so every file of the dependency counts.
-        internal: closureOf(pkg).map((name) => [
+        // The compiler reads only the declarations of what a package needs to run. What a
+        // package needs for building counts whole, and a stated script may read anything.
+        internal: [...readsOf(pkg)].sort().map(([name, how]) => [
           name,
-          pkg.kind === "typescript" ? stateOf(name).typesDigest : stateOf(name).digest,
+          pkg.kind === "typescript" && how === "declarations" ? stateOf(name).typesDigest : stateOf(name).digest,
         ]),
       }),
     );
@@ -352,7 +374,7 @@ export function createPolyrepo({ lab, here, work, repos }) {
         extends: "./tsconfig.build.json",
         compilerOptions: { composite: true },
         references: closureOf(pkg)
-          .filter((name) => workspace.sourcePackages.has(name))
+          .filter((name) => workspace.sourcePackages.has(name) && byName(name).configured)
           .map((name) => ({ path: relative(directory, join(workspace.root, byName(name).path)) })),
       });
     }
@@ -411,6 +433,9 @@ export function createPolyrepo({ lab, here, work, repos }) {
     for (const entry of readdirSync(directory)) {
       if (entry.endsWith(".tsbuildinfo")) rmSync(join(directory, entry));
     }
+    // A package without a compiler and without a script has nothing to build. Its files
+    // are its package.
+    if (pkg.kind === "none") return { compiled: true, output: "", problems };
     stepsRun.push({ name: pkg.name, root });
 
     if (pkg.kind === "script") {
@@ -667,7 +692,7 @@ export function createPolyrepo({ lab, here, work, repos }) {
 
   return {
     repos, packages, everyPackage, unlisted, service, stepsRun, git,
-    prepare, byName, closureOf, inOrder, thirdPartyOf,
+    prepare, byName, readsOf, closureOf, inOrder, thirdPartyOf,
     treeOfCheckout, fingerprintOf,
     createWorkspace, restore, generateEditorConfiguration,
     runStep, packageOf, buildOnService, variantOf,
