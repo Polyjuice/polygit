@@ -333,6 +333,12 @@ The cost is that one broken push holds the cold tip back for everyone on that
 branch until it is fixed or reverted. Developers on cold are delayed, not broken,
 and CI says which push broke it.
 
+- **Anyone on the branch can revert a broken push,** with one command and without
+  waiting for its author. CI can be set to do it by itself in clear cases.
+- **A push is finished when it has reached cold,** not when it is sent.
+- **A revert cannot go unnoticed.** pgit stops the next push that builds on a
+  reverted change, and one command brings the change back to be repaired.
+
 Details are in `channels.spec.md`.
 
 ## Clone, pull, push
@@ -402,6 +408,7 @@ to each other, never to the main checkout.
 - **Cold only runs behind hot.** The cold tip of a branch is always a point in the
   history of its hot tip, and the history of a branch is never rewritten.
 - **A push changes nothing in the workspace.**
+- **A push that builds on a reverted change is stopped.**
 - **A workspace resolves within itself.** This includes worktree sets and previews.
 
 ## Rejected
@@ -453,7 +460,6 @@ to each other, never to the main checkout.
 
 ## Open questions
 
-- **Whether CI reverts a push that broke a branch,** or only says which one it was.
 - **How a package with native code says which of its files are compiled per
   platform,** and whether the compiler for them is part of the recorded toolchain.
 - **How the build service confines a build** to the files it is given.
@@ -462,7 +468,8 @@ to each other, never to the main checkout.
 
 - `versioning.spec.md`: building on demand, content identity, how versions are
   assigned, publishing and releases.
-- `channels.spec.md`: the hot and cold tips, what CI does, and pull, push and merge.
+- `channels.spec.md`: the hot and cold tips, what CI does, pull, push and merge, and
+  reverting a push.
 - `builds.spec.md`: how the packages are found, how each is built, how a build is
   decided, and what makes an undeclared dependency fail.
 - `workspace-root.spec.md`: what pgit generates so that every mix installs and

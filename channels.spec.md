@@ -1,7 +1,8 @@
 # Channels, pull, push and merge
 
 The detail behind the hot and cold channels in `polygit.idea.md`: what the two tips
-of a branch are, how CI moves the cold one, and what pull, push and merge do.
+of a branch are, how CI moves the cold one, what pull, push and merge do, and how a
+push that broke a branch is reverted.
 
 ## Terms
 
@@ -42,14 +43,16 @@ the cold tip. A member whose inputs did not change was tested there already.
 
 - **It passes.** CI records the polycommit as tested and moves the cold tip to it.
   Polycommits pushed in between are skipped. The cold tip jumps over them.
-- **It fails.** The cold tip stays. CI searches the polycommits between the cold tip
-  and the failing one for the first that fails, and reports that push to its author
-  and to everyone following the branch. The report shows no code from a member
-  whose source the reader is not given.
+- **It fails.** CI searches the polycommits between the cold tip and the failing one
+  for the first that fails. Those that pass in the search are tested, so the cold
+  tip moves up to the last push before the failing one and stops there. CI reports
+  the failing push to its author and to everyone following the branch, with the
+  command that reverts it. The report shows no code from a member whose source the
+  reader is not given.
 - **One run at a time per branch, always on the newest tip.** CI's load is set by
   how fast it runs, not by how many pushes there are.
-- **A failing branch is repaired by a new push:** a fix, or a revert of the change
-  that broke it.
+- **A failing branch is repaired by a new push:** a fix, or a revert of the push
+  that broke it. See "Reverting a push".
 - **The record that a polycommit is tested is kept for good.**
 
 ## Following a channel
@@ -130,6 +133,69 @@ The merge is three-way per member, against the merge base.
 - **The result is a new polycommit** with both as parents. Members whose inputs
   match an earlier build are not built again.
 
+## When a push is finished
+
+A push is finished when the cold tip has reached it, not when it is sent.
+
+- **`pgit status` lists the developer's own pushes that the cold tip has not
+  reached,** each as not yet tested, failed or reverted.
+- **CI never names a push that the cold tip has reached.** It searches only ahead
+  of the cold tip. How long a push can still be reverted for breaking its branch is
+  therefore set by how long CI takes.
+
+## Reverting a push
+
+`pgit revert <push>` undoes one push on its branch. Anyone who may push to the
+branch may run it, so nobody waits for the author.
+
+- **The revert is made in the members.** In every member that the push changed,
+  pgit makes a commit that undoes the push's commits there, on top of the hot tip.
+  Whoever reverts needs the source of those members.
+- **It is a push like any other.** It goes to the hot tip, CI tests it, and the cold
+  tip moves on when it passes. Nothing is taken out of the history.
+- **The polycommit records what it reverts:** the push, its author, and the member
+  commits it undid.
+- **A conflict stops the revert,** where a later push changed the same lines. A
+  person resolves it, as in any merge.
+
+### The author cannot miss it
+
+- **pgit sends the author a message at once.** Nothing depends on the message being
+  seen.
+- **pgit shows the revert on every command** in the author's workspaces, until the
+  author brings the change back or dismisses the notice. It reads this from the
+  meta-repository, where the revert is recorded.
+- **A pull that brings in a revert of the developer's own push says so,** and names
+  the push.
+- **A push that builds on a reverted change is stopped.** This holds for everyone,
+  not only for the author. Where the hot tip has a revert that undoes commits which
+  the pushed commits are built on, git would merge the two without a conflict. The
+  later work would stay, and the reverted change would be gone from under it,
+  unnoticed. pgit stops the push and names the push that was reverted. The developer
+  brings the change back, or takes the revert into the workspace, and pushes again.
+
+### Bringing a reverted push back
+
+`pgit reland <push>` brings a reverted push back. In each member it takes the
+revert in and undoes it with a new commit, so the change is there again, on top of
+the revert. The developer adds what repairs it and pushes both together.
+
+Merging the original commits again brings nothing back. git regards them as merged
+already, and they stay undone.
+
+### CI reverting by itself
+
+A branch can be set so that CI reverts a failing push itself. It does not, unless a
+branch is set so.
+
+- **CI does what `pgit revert` does,** and the author is told in the same ways.
+- **Only in clear cases:** the push does not build, or the same test fails in two
+  runs of it. And no later push changed a member that the failing push changed.
+- **With a limit** on the number of reverts in a day. Beyond it, CI only reports.
+- **Everything else is reported and left to people,** as without the setting.
+- **CI then needs the right to push to every member,** which it does not need
+  otherwise.
+
 ## Channels and versions
 
 `pgit publish` and `pgit release` act on tested polycommits only, by default the
@@ -157,3 +223,14 @@ cold tip of a release line. See `versioning.spec.md`.
 - **Testing every pushed polycommit.** The load would grow with the number of
   pushes. The cold tip only needs the newest polycommit that passes.
 - **Rewriting a branch's history.** The cold tip has to stay a point in it.
+- **A revert in the meta-repository alone,** which names the members' earlier
+  commits and leaves the members as they are. The next push to such a member
+  contains the earlier commit, so by the merge rules it wins, and the reverted
+  change is back.
+- **Waiting for the author to repair a broken push.** Everyone on cold would wait
+  for one person.
+- **Telling the author of a revert by a message only.** A message is missed. A
+  push that is stopped is not.
+- **CI reverting every failing push.** A test that fails now and then would undo
+  innocent work, and where later pushes build on the failing one, undoing it takes
+  judgement.
