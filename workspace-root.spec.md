@@ -30,8 +30,9 @@ from its own lockfile, in the layout its own package manager makes.
 - **Of packages that differ per platform,** a lockfile covers every platform and a
   workspace installs its own.
 - **An install script of a third-party package runs** where the member's own
-  package manager would run it. An optional package whose script fails is left
-  out, as that package manager leaves it out.
+  package manager would run it. A member that turns such scripts off, or allows
+  only some, in its own configuration gets exactly that. An optional package whose
+  script fails is left out, as that package manager leaves it out.
 - **pgit knows the lockfile and the layout of every package manager its members
   use.**
 
