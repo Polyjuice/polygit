@@ -10,7 +10,7 @@ on the build service.
 | Term | Meaning |
 |---|---|
 | **Member** | One repository of the polyrepo. |
-| **Package** | A directory of a member with a `package.json` that is not marked private. A member holds one or more. |
+| **Package** | The root of a member, or a folder that the member lists as a package. A member holds one or more. |
 | **Reads** | A package reads another when it depends on it, directly or through other packages. |
 | **Build command** | What turns a package's source into the files of its artifact. |
 | **Fingerprint** | A hash of everything one build is made from. |
@@ -24,20 +24,39 @@ the two stop agreeing.
 
 | A repository states | pgit works out |
 |---|---|
+| which of its folders are packages, in the `workspaces` list of its root `package.json` | |
+| `"private": true` on a package that is not published | |
 | each package's dependencies, in its `package.json` | the order of builds, and which can run at the same time |
 | its compiler, as a build-time dependency, and its build configuration | its build command |
 | a `build` script, only where a build is more than the compiler | |
-| `"private": true` on a package that is not published | which packages there are |
 | `files` and `exports` | what its artifact contains |
+| | which packages have changed |
 
-So none of these is committed anywhere: a list of a member's packages, a script that
-builds them one after another, a project file that names other packages, a path to
-another package.
+So none of these is committed anywhere: a script that builds a member's packages one
+after another, a project file that names other packages, a path to another package,
+a list of what has changed.
 
 ## Which packages there are
 
-Every `package.json` that a member tracks is a package of that member. A package
-marked `"private": true` is not published and is not built for anyone else.
+A member's packages are:
+
+- its root, where the root has a `package.json`;
+- every folder that this root `package.json` lists under `workspaces`.
+
+A package marked `"private": true` is not published and is not built for anyone
+else. The root of a member that only holds other packages is usually marked so.
+
+- **The list is stated, because it cannot be worked out.** A folder with a
+  `package.json` can be a package, a fixture, an example or a parked experiment.
+  Which it is, is a decision, and only the member can make it. A member with
+  several packages keeps this list anyway, to install on its own.
+- **A folder that is not listed is not a package,** whatever it holds. Its files
+  count as files of the member that lie outside every package.
+- **A forgotten entry does no harm.** The package is not built and not published.
+  Whatever depends on it fails to install, because the name is then neither an
+  internal package nor in the third-party set.
+- **A name belongs to one package.** Two packages of a polyrepo cannot have the same
+  name, in one member or in two.
 
 ## The build command
 
@@ -139,7 +158,7 @@ When something needs a package that is held as source, pgit brings it up to date
 The service builds one package at a time, alone. A build has:
 
 - the package's own files at the member's recorded commit;
-- the files its member shares between its packages;
+- the files of its member that lie outside every package;
 - the packages it depends on, installed as packages.
 
 No other package of the same member is there, and no other member. The build has no
@@ -191,6 +210,9 @@ on the service.
 - **The member as the unit of building.** A member would always build as a whole,
   two members could not use each other's packages in both directions, and the
   member's own script would be a hand-kept order again.
+- **Every folder with a `package.json` as a package.** Fixtures, examples and copies
+  have one too. Each would have to be marked private, and a forgotten mark would
+  publish it for good.
 - **A `build` script in every package.** For a package built by its compiler the
   script is a result, not a decision. The right command also depends on pgit's own
   conventions, such as the name of the build configuration.

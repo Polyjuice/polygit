@@ -218,8 +218,8 @@ Each means what its name means elsewhere in the npm world.
 
 | Command | What it does | What it never does |
 |---|---|---|
-| `pgit version <member> <minor\|major\|x.y.z>` | Raises the declared version in the member's `package.json` and commits it in that member. | Publish anything. |
-| `pgit publish <member>` | Gives the member a stable version in the registry, and first does the same for every member it depends on that lacks one. Builds whatever is not built yet. | Commit anything. |
+| `pgit version <package or path> <minor\|major\|x.y.z>` | Raises the declared version in the package's `package.json` and commits it in its member. | Publish anything. |
+| `pgit publish <package or path>` | Gives the package a stable version in the registry, and first does the same for every package it depends on that lacks one. Builds whatever is not built yet. | Commit anything. |
 | `pgit release <name>` | Publishes every member that lacks a stable version, in dependency order, then gives the polycommit its immutable name. | Commit anything, or run `pgit version`. |
 
 `pgit publish` and `pgit release` act on a polycommit, never on a working folder,
@@ -234,6 +234,30 @@ A release does not run `pgit version` because that would commit to members, and 
 polycommit released would then not be the one tested. The only number that can be
 chosen without a person is the patch number, and publishing assigns that without a
 commit.
+
+### What `version` and `publish` are given
+
+Both take one package, or a folder.
+
+| Given | Means |
+|---|---|
+| a name, such as `burpanet-cli` | that one package |
+| a path, such as `./burpanet` | every package under that folder that has changed |
+
+- **A name and a path are told apart by their form,** because a member and one of
+  its packages can have the same name. A path starts with `./`.
+- **A package has changed when its content has no stable version.** The digest
+  says so, and nobody keeps a list of what changed. `pgit version` acts in a
+  workspace, so it first brings the packages under the path up to date.
+- **With a path, an unchanged package is left alone** by both commands.
+- **`pgit publish` with a path** publishes every changed package under it, and
+  first the packages those depend on that lack a stable version, wherever they are.
+- **`pgit version` with a path** raises `minor` or `major` in every changed package
+  under it, each from its own number. An exact number is given to one package or to
+  a lockstep group.
+- **Two things cannot be detected, and are stated.** Whether a package is published
+  at all is its `"private"` mark. Whether a change is minor or major is what
+  `pgit version` is told.
 
 ## Releases
 

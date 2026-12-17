@@ -14,7 +14,8 @@ Two words name its two sides.
   other members as installed packages. A workspace is to a polyrepo what a clone is
   to a git repository.
 
-A **member** is one repository of the polyrepo. It holds one **package** or several.
+A **member** is one repository of the polyrepo. It holds one **package** or several,
+and lists them itself.
 Source is committed, held and withheld by member. Building, versions and publishing
 go by package. Most members hold one package, and the text then says "member" for
 both.
@@ -118,9 +119,11 @@ How a package is built is its member's business. pgit decides only when.
   runs one build across packages.
 - **The same build in both places.** A workspace builds a package with the command
   the build service uses.
-- **Nothing that can be worked out is committed.** Which packages there are, the
-  order they build in and what can run at the same time all follow from what the
+- **Nothing that can be worked out is committed.** The order packages build in, what
+  can run at the same time and which packages have changed all follow from what the
   repositories already say. A hand-kept copy would go wrong without anyone noticing.
+- **What cannot be worked out is stated once.** A member lists which of its folders
+  are packages, because a folder can as well be a fixture or an example.
 - **A build is decided by what it is made from.** Every build has a fingerprint of
   all its inputs. A package is built when something needs it and no build with its
   fingerprint exists. No timestamp and no file-watcher event decides anything.
@@ -197,6 +200,10 @@ elsewhere:
   on its own schedule.
 - **`pgit release`** names the polycommit and publishes every member that lacks a
   stable version. A release contains only stable versions, never a snapshot.
+
+`pgit version` and `pgit publish` take one package by name, or a path, which means
+every package under it that has changed. What has changed is known from content, so
+nobody keeps a list of it.
 
 Publishing and releasing need no commit in any member. They give stable names to
 content that was already built and tested. People decide minor and major with
@@ -441,8 +448,8 @@ to each other, never to the main checkout.
 - **Whether CI reverts a push that broke a branch,** or only says which one it was.
 - **How a package is built whose build depends on the machine,** such as one with
   native code.
-- **Whether `pgit version` and `pgit publish` name a member or one of its packages,**
-  where a member holds several.
+- **Whether a build-time dependency on another internal package counts for the
+  order of builds.** Some are needed only by a package's tests.
 - **How the build service confines a build** to the files it is given.
 
 ## See also
