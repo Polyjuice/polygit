@@ -19,6 +19,9 @@ in `channels.spec.md`.
 | **Build record** | The permanent note of one build: the fingerprint of its inputs, its digest, version and checksum. |
 | **Snapshot version** | An automatic prerelease version such as `3.5.0-dev.9f3a2c1`. Named from the digest. Lives in the build service's cache, never in the registry. |
 | **Stable version** | A plain semver version such as `3.5.0`. Created only by `pgit publish` or `pgit release`. The only kind in the registry. |
+| **Registry** | The polyrepo's own, private registry. It holds every stable version. |
+| **Public registry** | The registry that people outside the polyrepo install from. It holds the stable versions of public packages. |
+| **Public package** | A package that people outside the polyrepo install. |
 | **Release line** | A branch of the meta-repository whose polycommits may be published and released, such as `main`. |
 | **Tested** | Said of a polycommit that CI has built and whose tests passed. The newest tested polycommit of a branch is its cold tip. See `channels.spec.md`. |
 | **Release** | An immutable name on a tested polycommit in which every member has a stable version. |
@@ -43,25 +46,25 @@ For each member:
 
 Once for the whole polycommit:
 
-- The **toolchain coordinate**: the exact versions of Node, the package manager,
-  each protection tool with its settings, and pgit.
-- The **third-party set**: every third-party package that any member needs to run or
-  to build, each with its exact version and checksum, and for every dependent the
-  version that each of its dependencies resolves to. A package's compiler is one of
-  its build-time dependencies. See `workspace-root.spec.md`.
+- The **toolchain coordinate**: the exact versions of Node, each protection tool
+  with its settings, and pgit.
 
-Two polycommits with the same member commits and a different compiler for some
-package are different builds of that package, and the record says so.
+Third-party packages are not recorded in the polycommit. Each member's own lockfile
+says which the member gets, and the polycommit names the commit that holds that
+file. A different compiler for a member is a change to its lockfile, and so a new
+commit of that member.
 
 ## What determines an artifact
 
 An artifact's content is a function of three things and nothing else:
 
-1. the member's commit: the package's own files, and the files its member shares
-   between its packages;
-2. the toolchain coordinate, and the package's build command;
-3. the artifacts of the packages it depends on, internal and third-party, its
-   compiler among them.
+1. the member's commit, its `build` script included;
+2. the toolchain coordinate;
+3. the artifacts of the packages its member depends on, internal and third-party,
+   its tools among them.
+
+A member is built as a whole, by its own script, and each of its packages is packed
+from what that build wrote.
 
 These three are the **inputs** of a build. One hash names them all, the build's
 **fingerprint**. `builds.spec.md` says what goes into it and how a build is decided
@@ -72,13 +75,13 @@ from it. Four things follow.
 - **A member can need building although its own commit did not change**, when the
   toolchain changed or a dependency's artifact changed. Usually the build gives the
   same digest, and then there is no new version.
-- **A build reads a dependency only through its declarations and its manifest**,
-  never through the form of its code. Protection rewrites code and leaves
-  declarations alone. So a member builds to the same output against a dependency's
-  protected package as against that dependency's source. This is what lets a
-  developer's rebuild match the build service's bytes in a mixed workspace. A
-  package that states its own build script is the exception: what it reads of a
-  dependency is not known.
+- **A build must not depend on the form of a dependency's code.** It may use the
+  dependency's declarations, its manifest and what it exports. Protection rewrites
+  code and leaves those alone. So a member builds to the same output against a
+  dependency's protected package as against that dependency's source. This is what
+  lets a developer's rebuild match the build service's bytes in a mixed workspace.
+  pgit cannot check it, because how a member builds is its own business. A member
+  that copies another package's code into its own built files breaks it.
 - **Uncommitted edits are outside the function.** The guarantee is for a clean tree.
 
 ## Content identity
@@ -135,8 +138,7 @@ dependency. The requester is told which member failed and why, and is shown no c
 from a member whose source they are not given.
 
 **What the requester gets** is the artifact with its version and checksum. pgit
-writes both into the generated workspace root, so the installer verifies what it
-installs.
+verifies the checksum before it puts the package in place.
 
 **CI is an ordinary requester.** Testing a polycommit asks for every member whose
 inputs changed. This leaves every cold tip built for everyone who follows the cold
@@ -255,9 +257,10 @@ Both take one package, or a folder.
 - **`pgit version` with a path** raises `minor` or `major` in every changed package
   under it, each from its own number. An exact number is given to one package or to
   a lockstep group.
-- **Two things cannot be detected, and are stated.** Whether a package is published
-  at all is its `"private"` mark. Whether a change is minor or major is what
-  `pgit version` is told.
+- **Three things cannot be detected, and are stated.** Whether a package is
+  published at all is its `"private"` mark. Whether it is also published outside
+  is its `"access"` mark. Whether a change is minor or major is what `pgit version`
+  is told.
 
 ## Releases
 
@@ -281,10 +284,21 @@ Both take one package, or a folder.
   `package.json`, such as `"@org/util": "^1.2"`. They are published as written. The
   member therefore installs on its own from the registry like any package, and a new
   version of a dependency does not force a new version of its dependents.
-- **Inside a workspace the ranges choose nothing.** The generated workspace root
-  pins every internal package, either to the path of its source checkout or to one
-  exact artifact. This is also what makes snapshots usable at all, since a
+- **Inside a workspace the ranges choose nothing.** pgit links every internal
+  package, either to its source checkout or to one exact artifact. This is also what makes snapshots usable at all, since a
   prerelease version never satisfies an ordinary range.
+- **A declared range is always met by a published version.** A push is refused
+  where a member declares an internal dependency with a range that no stable
+  version in the registry meets. Every committed state of a member therefore
+  installs alone, and the member's own package manager can always bring its
+  lockfile up to date.
+- **A member that starts to use something new in another member raises its range
+  afterwards.** Inside the polyrepo it gets the current build whatever its range
+  says, so both changes can go in one push. The range is raised once the new
+  version is published. Until then it admits a version the member no longer works
+  with, and pgit cannot see that.
+- **A new package is published before another member declares it.** Packages of
+  one member can depend on each other at once.
 - **So the ranges are kept true by a check at publishing.** A member gets a stable
   version only if every internal dependency it declares is, in the same polycommit,
   at a stable version that satisfies the declared range. Otherwise an outside user
@@ -298,24 +312,115 @@ Both take one package, or a folder.
   the only place exact pinning is used, and the only case where unchanged content
   gets a new stable version.
 
+## Public packages
+
+Some packages are installed by people outside the polyrepo. burpanet is one. Such a
+package is in two registries: the private one, like every package, and the public
+one.
+
+- **A package states that it is public,** with `"publishConfig": { "access":
+  "public" }` in its `package.json`. It is a decision, so it is stated and not
+  worked out. A package that does not state it stays in the private registry.
+- **A stable version of a public package is in both registries.** `pgit publish`
+  and `pgit release` send it to both, and neither is finished before both have it.
+  So a release sends every changed public package out.
+- **Only stable versions leave the polyrepo.** A snapshot never does.
+- **Both registries hold the same file,** with one checksum.
+- **A public package depends only on public packages.** Every internal package it
+  needs to run has to be public too, or nobody outside could install it. Otherwise
+  publishing is refused. What it needs only for building does not count, because
+  an install from outside does not bring it.
+- **Per-platform packages follow their main package.** They are public when it is.
+- **The public registry is sent to first.** It can refuse for reasons of its own,
+  and nothing sent there can be taken back. A refusal leaves nothing published. If
+  the private registry fails afterwards, running the command again completes it.
+- **A number taken in either registry is taken.** Versions that reached the public
+  registry before the package joined the polyrepo count.
+- **A public version cannot be withdrawn.** It can only be marked as deprecated.
+- **Only the build service can publish to the public registry.** No developer
+  holds that right.
+
+### The first time
+
+The line in a `package.json` can be added by anyone who may commit to the member,
+and a public version cannot be taken back. So the line alone sends nothing out.
+
+- **A package goes public only after one of its owners has confirmed it,** by
+  name, with `pgit allow-public <package>`. The command publishes nothing.
+- **It is confirmed once.** Every later version goes out without asking.
+- **Until then nothing of it is published.** `pgit publish` and `pgit release` stop
+  before they publish anything, and name every package that waits for its owners.
+- **Each package is confirmed by its own owners,** also when it is the publishing
+  of another package that asks for it.
+- **A path confirms nothing.** The command takes one package name, and the package
+  has to state that it is public.
+- **Per-platform packages are confirmed with their main package.**
+- **The confirmation is recorded in the meta-repository,** with who gave it, where
+  every developer can read it.
+
+### Names
+
+- **The name of a public package has to be ours on the public registry.** Before a
+  package goes there for the first time, the build service checks that the name is
+  free or already belongs to the polyrepo's account. Otherwise it refuses.
+- **A package that is not public needs nothing there.** Its name is never looked up
+  outside, so it does not matter who holds that name on the public registry.
+- **The private registry answers for every internal name itself.** It never passes
+  one on to the public registry. pgit gives it the names.
+- **No package has to be renamed.** A name needs no scope.
+
+### What an install from outside gets
+
+Someone outside installs a public package with their own package manager, by its
+ranges. The polycommit pins nothing for them.
+
+- **Internal dependencies** resolve to stable versions inside the declared ranges.
+  The check at publishing makes sure that the combination that was built and tested
+  is one of them.
+- **Third-party dependencies** resolve the same way. So a public package is
+  published only if the version its member's lockfile gives each third-party
+  package it needs to run is inside the range it declares.
+- **The same result is promised inside the polyrepo only.** An install from outside
+  can pick a newer version inside a range, and nobody has tested that combination.
+  This is what a range means everywhere.
+
 ## Third-party packages and the toolchain
 
-The third-party set is the same for every mix of source and package. A workspace
-installs the part of it that it needs, at exactly the recorded versions: a packaged
-member brings its runtime dependencies, and a source member also brings what it
-needs to build, its compiler included. Changing which members are held as source never changes what a
-dependent gets for a third-party name. How a workspace is made to install exactly
-this is in `workspace-root.spec.md`.
+Each member's own lockfile says which third-party packages the member gets: the
+exact version and checksum of each, and for every dependent the version that each
+of its dependencies resolves to. Inside the polyrepo a member gets exactly that, as
+it does when it is cloned alone.
 
-A change to the third-party set or to the toolchain coordinate is a new polycommit
-like any other change. It changes the inputs of the members it touches, and they
-are built again when next needed.
+- **The lockfile is the member's own,** in the form its package manager writes.
+  pgit reads it and never writes it.
+- **A member decides for its own packages,** and for the third-party packages they
+  reach. Two members can hold different versions of one third-party package. They
+  can also give the same version of it different dependencies.
+- **What a lockfile says about an internal package is not followed,** nor what it
+  says about the packages reached through one. Inside the polyrepo the polycommit
+  decides which build of an internal package is used, and that package's own
+  member decides what it gets.
+- **The same in every mix.** A package gets what its member's lockfile says,
+  whether the member is held as source or as a package. A source member also
+  brings what it needs to build, its compiler included. For a packaged member the
+  build record carries what its packages need to run, taken from that lockfile.
+- **A member with dependencies has a lockfile, and it covers everything the member
+  declares,** internal packages too. Without that the member would not install the
+  same way twice alone either. A push that leaves the lockfile behind is refused.
+  It is the check the member's own package manager makes.
+- **A change of a third-party version is a commit in the member,** made the
+  member's own way. It gives a new polycommit like any other change.
+- **The third-party set of a polycommit** is all of this together. It is worked
+  out from the member commits and recorded nowhere else.
+
+A change to the toolchain coordinate is a new polycommit too. It changes the inputs
+of every member, and they are built again when next needed.
 
 ## What is kept
 
 | Thing | Where | For how long |
 |---|---|---|
-| A stable version's package | the registry | for good |
+| A stable version's package | the registry, and for a public package the public registry too | for good |
 | A build record | the build service | for good |
 | A release record | the meta-repository | for good |
 | A snapshot's package | the build service's cache | until dropped; rebuilt on request |
@@ -365,6 +470,26 @@ has the same content as the snapshot it was created from, so it has the same map
   version at every polycommit.
 - **The tarball checksum as the test for change.** It contains the version, so it
   changes whenever the name does.
+- **A range that only an unpublished version meets.** The range would be honest at
+  once. But the member would not install alone until that version is published,
+  and its own package manager could not change its lockfile in that time.
+- **Third-party versions recorded in the polycommit,** apart from the members. A
+  member would get one set of packages alone and another in the polyrepo.
 - **A developer's machine building what others install.** Its toolchain is not
   controlled, and the developer may not hold the source of what depends on the
   change.
+- **A stable version of a public package that stays private until someone sends it
+  out.** A public package that depends on it could then be published although
+  nobody outside can install what it was tested with.
+- **A release that waits until the owners of every changed public package have
+  published it themselves.** Every release would depend on all of them. What a
+  release sends out is tested, and its number follows the declared version.
+- **A list of public packages kept in the meta-repository.** Whether a package is
+  for the outside is a decision about that package, and belongs with it.
+- **The line in `package.json` as the only step to going public.** One commit, by
+  anyone who may commit to the member, would send code out for good.
+- **The releasing group approving a package's first public version.** A member's
+  owners would depend on that group to bring out their own product.
+- **A scope on every internal name.** It would rename products that are already
+  known by their names. Never looking an internal name up outside gives the same
+  safety.

@@ -1,9 +1,9 @@
-# How packages are built, and when
+# How members are built, and when
 
-The detail behind one section of `polygit.idea.md`, "Every package builds itself".
-It says how pgit finds the packages of a polyrepo, how each is built, how a build is
-decided, and what makes the result reliable. The same rules run in a workspace and
-on the build service.
+The detail behind two sections of `polygit.idea.md`, "A member works on its own" and
+"Every member builds itself". It says what a member is to pgit, how pgit finds its
+packages, how a build is decided, and what makes the result reliable. The same rules
+run in a workspace and on the build service.
 
 ## Terms
 
@@ -11,30 +11,43 @@ on the build service.
 |---|---|
 | **Member** | One repository of the polyrepo. |
 | **Package** | The root of a member, or a folder that the member lists as a package. A member holds one or more. |
-| **Reads** | A package reads another when it needs it to run or to build, directly or through other packages. |
-| **Build command** | What turns a package's source into the files of its artifact. |
+| **Reads** | A member reads a package of another member when one of its own packages needs it to run or to build, directly or through other packages. |
+| **Build** | One run of a member's own `build` script. |
+| **Built files** | What a build writes into the member's checkout: the files git ignores there, apart from installed packages. |
 | **Fingerprint** | A hash of everything one build is made from. |
-| **Stamp** | The fingerprint of a build, kept beside its built files in a workspace. |
+| **Stamp** | The fingerprint of a member's last build in a workspace, with the list of the files that build wrote. pgit keeps it outside the member. |
 
-## What a repository states, and what is worked out
+## A member works on its own
 
-Nothing that can be worked out from the repositories is committed to any of them. A
-hand-kept copy repeats what the repositories already say, and nothing notices when
-the two stop agreeing.
+A member is an ordinary repository. Cloned alone, without pgit, it installs, builds
+and tests with its own commands. It does not have to know that it is part of a
+polyrepo.
 
-| A repository states | pgit works out |
+- **Its tools, its configuration, its build and its tests are its own.** pgit asks
+  for no file name, no layout and no setting in them.
+- **pgit decides when a member is built, and nothing about how.**
+- **pgit writes nothing into a member** but what the member's own install and build
+  write there: installed packages and built files.
+- **A member names nothing outside itself except packages.** No path leads to
+  another repository, from a dependency or from a configuration. A member that
+  reaches outside does not work on its own either.
+- **Alone, a member takes the other members' packages from the registry,** at
+  stable versions, by the ranges it declares. Every range it declares is met by a
+  published version, so every committed state of a member installs alone.
+- **What spans members is worked out, and committed nowhere.** The order members
+  build in, which packages have changed, and where each member lies in a workspace
+  are results. A hand-kept copy of a result goes stale, and nothing notices.
+
+| A member states, in the ordinary way | pgit works out |
 |---|---|
 | which of its folders are packages, in the `workspaces` list of its root `package.json` | |
 | `"private": true` on a package that is not published | |
-| each package's dependencies, in its `package.json` | the order of builds, and which can run at the same time |
-| its compiler, as a build-time dependency, and its build configuration | its build command |
-| a `build` script, only where a build is more than the compiler | |
-| `files` and `exports` | what its artifact contains |
+| `"access": "public"` on a package that people outside install | |
+| each package's dependencies, in its `package.json` | the order members build in, and which build at the same time |
+| the exact third-party versions it gets, in its lockfile | the third-party set of a polycommit |
+| its `build` script and its `test` script | when each is run |
+| `files` and `exports` | what each package contains |
 | | which packages have changed |
-
-So none of these is committed anywhere: a script that builds a member's packages one
-after another, a project file that names other packages, a path to another package,
-a list of what has changed.
 
 ## Which packages there are
 
@@ -50,72 +63,70 @@ else. The root of a member that only holds other packages is usually marked so.
   `package.json` can be a package, a fixture, an example or a parked experiment.
   Which it is, is a decision, and only the member can make it. A member with
   several packages keeps this list anyway, to install on its own.
-- **A folder that is not listed is not a package,** whatever it holds. Its files
-  count as files of the member that lie outside every package.
-- **A forgotten entry does no harm.** The package is not built and not published.
-  Whatever depends on it fails to install, because the name is then neither an
-  internal package nor in the third-party set.
+- **A folder that is not listed is not a package,** whatever it holds.
+- **A forgotten entry does no harm.** The package is not published. Whatever depends
+  on it fails to install, because the name is then neither an internal package of
+  the polycommit nor a third-party package.
 - **A name belongs to one package.** Two packages of a polyrepo cannot have the same
-  name, in one member or in two.
+  name, in one member or in two. A member that keeps a copy of another member's
+  package gives it up and depends on the package. pgit refuses a push that gives
+  two packages one name, and names both.
 
-## The build command
+## The build
 
-- **A package built by the TypeScript compiler states nothing.** It has a build
-  configuration, `tsconfig.build.json`, and names its compiler among its build-time
-  dependencies. Its command follows: that compiler, on that configuration, in the
-  package's directory.
-- **A package whose build is more than its compiler states a `build` script** in its
-  `package.json`. The script replaces the worked-out command, for that package only.
-- **A package with neither has nothing to build.** Its artifact is made of its
-  committed files. A build configuration that several members share is such a
-  package.
-- **Every package has its own compiler.** The compiler is an ordinary build-time
-  dependency, pinned per package in the third-party set like any other. Two packages
-  can be on different compiler versions, and an upgrade touches one at a time.
-- **pgit never runs one compiler over several packages.**
-- **pgit installs, and a build command only builds.** The exact versions of
-  everything installed come from the polycommit.
-- **A build starts from nothing.** The built files of an earlier build are removed
-  first, as they are absent on the build service. A file whose source was deleted
-  cannot stay behind in a package.
-
-A stated script has a cost, because pgit cannot know what it reads.
-
-- It is fingerprinted by every built file of the packages it reads, so it is built
-  again whenever any of those changes.
-- The compiler's list of the files it read cannot be checked for it.
+- **A member is built by the `build` script of its root `package.json`,** run in
+  its root, the way the member's own package manager runs it.
+- **One build builds the whole member.** Which of its packages it builds, in what
+  order and with which compiler is the member's business. The script may skip what
+  is already up to date.
+- **A member without a `build` script has nothing to build.** Its packages are made
+  of its committed files. A configuration that several members share is such a
+  member.
+- **A member chooses its own tools.** A compiler is an ordinary build-time
+  dependency, named by a package or once by the member's root, and pinned by the
+  member's lockfile like any other. Two members can be on different compilers.
+- **What a member's root declares for building serves its packages.** What a
+  package needs to run, it declares itself.
+- **pgit never runs a build across members.**
+- **pgit installs, and a build only builds.** Inside the polyrepo the exact version
+  of every third-party package comes from the member's lockfile, and the build of
+  every internal package from the polycommit. A build that installed something
+  would get around that.
+- **A build needs no network.**
+- **A build writes only files that git ignores.** Anything else would change what
+  the member is made of, and with it the fingerprint of the very build that wrote
+  it. Such a build is refused.
+- **A build must not depend on the form of another package's code.** It may read
+  another package's declarations, its manifest and what it exports. Protection
+  changes the form of code and nothing else.
+- **A member is tested by its `test` script,** in the same way.
 
 ## Order
 
-- **A package is built after every package it reads that is also held as source.**
-  This includes one it reaches only through a package that is not held as source.
+- **A member is built after every member it reads that is also held as source.**
+  This includes one it reaches only through a member that is not held as source.
   With `a` and `c` held as source and `b` between them as a package, `c` is built
-  before `a`. The other way round, the declarations of `c` are missing when `a` is
-  compiled, and the compiler can accept code in `a` that is wrong.
-- **What a package needs for building counts like what it needs to run.** A package
-  that names another internal package among its build-time dependencies is built
-  after it. A third-party build-time dependency, such as the compiler, is an input
-  of the build already, and an internal one is no different. A shared build
-  configuration and a code generator are such packages.
-- **Packages that do not read each other are built at the same time.**
-- **Packages may not read each other in a circle.** A circle that closes only
-  through a build-time dependency is one too: neither package can be built first.
-  It is refused before anything is built. The rule is on packages. Two members may
-  each hold a package that the other's needs.
+  before `a`. The other way round, the built files of `c` are missing or old when
+  `a` is built, and a compiler can accept code in `a` that is wrong.
+- **What a package needs for building counts like what it needs to run.** A member
+  with a package that names an internal package among its build-time dependencies
+  is built after that package's member. A shared configuration and a code generator
+  are such packages.
+- **Members that do not read each other are built at the same time.**
+- **Members may not read each other in a circle.** Neither could be built first. It
+  is refused before anything is built. Inside a member, its packages may need each
+  other in any way its own build can handle.
 
 ## The fingerprint
 
 The fingerprint of a build is a hash of:
 
-- the package's own files, as git names their content;
-- the files of its member that lie outside every package, such as a configuration
-  that several of its packages share;
-- its build command;
-- the recorded third-party packages it reaches, with their checksums, its compiler
-  among them;
+- the member's files, as git names their content, its `build` script and its
+  lockfile among them;
 - the versions of Node and of pgit;
-- the platform, for a package that differs by platform;
-- for every internal package it reads, the name of what the build reads of it.
+- the platform, for a member with a package that differs by platform;
+- for every package of another member that it reads, the digest of that package as
+  it is packed from its member's build.
 
 The rules behind it:
 
@@ -124,62 +135,66 @@ The rules behind it:
 - **Uncommitted content has a fingerprint too.** In a workspace the files are taken
   as they are, committed or not. Equal content gives the fingerprint that a commit
   of it would give.
-- **What git ignores is not an input.** Built files, installed packages and the
-  configuration generated for the editor are ignored, so they never count. A build
-  must not depend on an ignored file, which the build service does not have.
-- **A dependency counts by its built files, not by its source.** A change that
-  leaves a package's built files as they were stops there.
-- **A dependency counts by what is read of it.** A compiler reads only the
-  declarations and the manifest of a dependency. A package built by its compiler is
-  therefore fingerprinted by those, and a change to the implementation of a
-  dependency does not build it again. A package with a stated script is
-  fingerprinted by all the built files of what it reads.
-- **What a package needs for building counts whole.** A tool or a configuration
-  acts through all of its files, not through declarations. A build-time dependency
-  is therefore fingerprinted by all its files, and so is everything it needs to
-  run.
+- **What git ignores is not an input.** Built files and installed packages are
+  ignored, so they never count. A build must not depend on an ignored file, which
+  the build service does not have.
+- **Third-party packages count through the lockfile.** It is one of the member's
+  files, and it names each package by its checksum, the member's tools among them.
+- **A dependency counts by its package, not by its source.** A change that leaves
+  a member's packages as they were builds that member and nothing else. A change
+  to its tests is one.
+- **A dependency counts whole.** pgit does not know what a member's script reads of
+  a package, so every file of the package counts, its README among them.
+- **Every member that reads a changed package is built once,** also one that
+  reaches it only through others. Nothing stops at a reader whose own packages
+  came out the same, because the members above it read the changed package too.
+- **A dependency counts as built, before protection.** A package held as source and
+  the same package held protected therefore give one fingerprint.
 - **The same in both places.** The build service and a workspace use the same
   rules. An unchanged checkout therefore has the fingerprint of the build the
   service made.
 
 ## Deciding at the moment of need
 
-When something needs a package that is held as source, pgit brings it up to date.
+When something needs a member that is held as source, pgit brings it up to date.
 
-1. It does the same first for every package this one reads.
+1. It does the same first for every member this one reads.
 2. It works out the fingerprint.
-3. If the stamp beside the package's built files carries that fingerprint, nothing
-   happens.
+3. If the member's stamp carries that fingerprint, nothing happens.
 4. Otherwise, if the build service has a build with that fingerprint, its built
-   files are fetched.
-5. Otherwise the build command runs, and the stamp is written.
+   files are fetched into the checkout, in place of the files the build before
+   wrote.
+5. Otherwise the member's `build` script runs, and the stamp is written.
 
 - **Nothing triggers a build.** No event has to arrive, so none can be missed. A
   file watcher may start this earlier. Nothing depends on it.
-- **A new workspace builds nothing.** Every package the build service has already
+- **A new workspace builds nothing.** Every member the build service has already
   built is fetched. Only what a developer changes is built on their machine.
+- **A checkout put back to its commit fetches its build again.**
 - **A fetched build is the one a build in the workspace gives.** Both come from the
-  same command on the same inputs.
+  same script on the same inputs.
+- **Built files are handed only to those who hold the member's source.** They are
+  the build's plain output. Everyone else gets packages.
 - **Nothing is ever sent the other way.** A build made in a workspace is used in
   that workspace only.
-- **A package that has opted in to protection is built in the workspace, not
-  fetched.** Its package is protected, and source runs plain. See
-  `protection.idea.md`.
+- **A build in a workspace starts from what is there.** Whether the script builds
+  everything or only what changed is the member's business.
 - **A program started without pgit runs whatever was last built.**
 
 ## On the build service
 
-The service builds one package at a time, alone. A build has:
+The service builds one member at a time, alone. A build has:
 
-- the package's own files at the member's recorded commit;
-- the files of its member that lie outside every package;
-- the packages it depends on, installed as packages.
+- the member's files at its recorded commit, and nothing from an earlier build;
+- the packages its packages depend on, installed as packages.
 
-No other package of the same member is there, and no other member. The build has no
-network and a clean environment.
+No other member is there. The build has no network and a clean environment.
 
-A build command is code from a member, and it runs on the one machine that holds
-all the source. Building each package alone is what keeps one member's build from
+When the script has run, the service takes what it wrote as the member's built
+files, and packs each published package from them. See `versioning.spec.md`.
+
+A build script is code from a member, and it runs on the one machine that holds
+all the source. Building each member alone is what keeps one member's build from
 reading another member's source.
 
 ## Packages that differ by platform
@@ -189,8 +204,9 @@ at a time.
 
 - **It states the platforms it supports,** in the `os` and `cpu` fields of its
   `package.json`.
-- **The build service builds it once for every platform it states,** on a builder
-  of that platform. The platform is part of the fingerprint of such a build.
+- **The build service builds its member once for every platform stated,** on a
+  builder of that platform. The platform is part of the fingerprint of such a
+  build.
 - **Each build gives a package of its own,** named after the package and the
   platform, such as `burpanet-nodejs-darwin-arm64`. It holds the files compiled
   for that platform, and states the one platform it fits.
@@ -200,71 +216,85 @@ at a time.
   machine. An install brings that one and skips the others.
 - **They are published together, at one version,** as a lockstep group. See
   `versioning.spec.md`.
-- **Nothing is compiled when a package is installed.** No internal package has an
+- **Nothing is compiled when a package is installed.** No published package has an
   install script. So no package carries native source, every compiled file has a
   digest, and a machine that only installs needs no compiler.
 - **A workspace fetches the build for its own platform,** like any other build. A
   developer who changes native source builds it on their own machine, for their own
   platform.
-- **A package that states no platform builds to the same files on every machine.**
-  The machine is no part of its fingerprint.
+- **A package that states no platform comes out the same on every builder,** also
+  when its member is built once per platform.
 
 ## An undeclared dependency fails
 
 A worked-out order is only right if every dependency is declared. So no declaration
-is taken on trust. Each of these makes an undeclared dependency fail.
+is taken on trust.
 
 - **The workspace root holds no package.** See `workspace-root.spec.md`.
-- **The package manager gives a package only what it declares.**
-- **The compiler's list of the files it read.** Each must be the package's own, an
-  installed package, or the built files of a package it reads. A path into the
-  package beside it is refused.
+- **A member's tree holds what its lockfile names and the internal packages its
+  packages declare,** and nothing else. An internal package that no package of the
+  member declares is not there, so a member cannot use another member unnoticed.
 - **The imports in the built files,** checked when a package is packed. Each must
   stay inside the package or name a dependency declared for run time. An import of
   a build-time dependency is refused.
-- **The build configuration.** Every file it is made of must belong to the package's
-  member. A configuration shared between members has to be a package that they
-  declare.
-- **On the build service, what is not declared is not there.**
+- **On the build service, what is not declared is not there.** A path into another
+  repository, a configuration kept outside the member and a package that was never
+  declared all fail there.
 
-A build that fails one of these is refused, in a workspace as on the service, also
-when the compiler accepted it.
+A package that fails one of these is refused, in a workspace as on the service, also
+when its build passed.
 
-A workspace stays weaker than the service in two ways. What a stated script reads
-is not checked, and a build is not confined to its own files. Nothing built in a
-workspace is installed by anyone else, so the harm ends at a build that later fails
-on the service.
+Inside a member, a package can reach what another of its packages declared, where
+the member's own package manager lays packages out that way. That is how the member
+behaves alone. For what a package needs to run, the check at packing catches it.
+
+A workspace is weaker than the service. pgit does not know what a build script
+reads, and a build in a workspace is not confined to its member. A member that
+reads another member's files directly can build in a workspace that happens to hold
+them. It fails on the service, when the push is tested. Nothing built in a
+workspace is installed by anyone else, so the harm ends there.
 
 ## Rejected
 
-- **One compiler run over all packages held as source,** such as TypeScript's build
-  mode across a workspace. It needs one compiler version for every package, covers
-  only TypeScript, and builds a package differently in a workspace than the build
+- **One compiler run over all members held as source,** such as TypeScript's build
+  mode across a workspace. It needs one compiler version for every member, covers
+  only TypeScript, and builds a member differently in a workspace than the build
   service does.
 - **A build tool on top,** such as Turborepo or Nx. The build service has to name a
   build by its inputs anyway, and a second tool would bring a second definition of
   the same build. Bazel and Nix are reliable, but every member would have to
   describe its build again in their files.
-- **A hand-kept build order:** a script that builds a member's packages one after
-  another, or a project file that lists them. It repeats what the packages'
-  dependencies say, and nothing checks that it still agrees.
-- **The member as the unit of building.** A member would always build as a whole,
-  two members could not use each other's packages in both directions, and the
-  member's own script would be a hand-kept order again.
+- **A build order across members kept by hand,** in a script or a project file. It
+  repeats what the packages' dependencies say, and nothing checks that it still
+  agrees.
+- **The package as the unit of building,** each built by a command that pgit works
+  out. Builds are finer, and two members can use each other's packages in both
+  directions. But a member has to be laid out the way pgit expects, under file
+  names that pgit chooses, and its own build script goes unused. It no longer
+  builds the same way alone as in the polyrepo.
+- **A build configuration that pgit generates inside a member.** See
+  `workspace-root.spec.md`.
 - **Every folder with a `package.json` as a package.** Fixtures, examples and copies
   have one too. Each would have to be marked private, and a forgotten mark would
   publish it for good.
-- **A `build` script in every package.** For a package built by its compiler the
-  script is a result, not a decision. The right command also depends on pgit's own
-  conventions, such as the name of the build configuration.
+- **Every package naming its own compiler.** A member that declares its tools once,
+  at its root, would have to change for the polyrepo's sake.
 - **The build command kept in pgit's configuration.** It takes the decision away
   from the member.
+- **Removing a member's built files before every build in a workspace.** From what
+  state a member builds is its own business. The build service always starts from a
+  clean checkout.
 - **Deciding by timestamps.** A checkout, a copy or a restore changes them without
   changing content, and content can change under an old one.
 - **Deciding by file-watcher events.** Events are missed whenever nothing is
   watching.
 - **Fingerprinting a dependency by its source.** Every change would build
   everything above it, also when the built files came out the same.
+- **Fingerprinting a dependency by its declarations alone.** It is right for a
+  compiler and saves builds. But pgit would have to know what each member's script
+  reads.
+- **Checking the files a compiler read.** pgit would have to run the compiler
+  itself, with its own options.
 - **Compiling native code when a package is installed.** The package would carry
   its native source, the compiled files would be covered by no digest, and every
   machine would need a compiler.

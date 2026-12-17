@@ -128,9 +128,9 @@ The merge is three-way per member, against the merge base.
   problem, because the developer changed that member. When one branch is brought
   into another, the merge is made by someone who holds the source of every member
   that both branches changed.
-- **Membership, the toolchain coordinate and the third-party set merge the same
-  way.** A change on one side is taken. A change on both sides is resolved by a
-  person.
+- **Membership and the toolchain coordinate merge the same way.** A change on one
+  side is taken. A change on both sides is resolved by a person. Third-party
+  versions are in the members' own lockfiles, and merge with the members.
 - **The result is a new polycommit** with both as parents. Members whose inputs
   match an earlier build are not built again.
 

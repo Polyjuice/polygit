@@ -16,7 +16,7 @@ Two words name its two sides.
 
 A **member** is one repository of the polyrepo. It holds one **package** or several,
 and lists them itself.
-Source is committed, held and withheld by member. Building, versions and publishing
+Source is committed, held, withheld and built by member. Versions and publishing
 go by package. Most members hold one package, and the text then says "member" for
 both.
 
@@ -56,8 +56,11 @@ that is absent.
 8. **No waste.** Nothing is built, published or stored unless someone needs it.
 9. **Early or tested, by choice.** A developer follows a branch as it is pushed, or
    only as far as it has passed CI.
-10. **Every member builds its own way,** with its own command and its own compiler
-    version. No build runs across members.
+10. **Every member works on its own.** Its tools, its configuration, its build and
+    its tests are its own, and it does not have to know that it is part of a
+    polyrepo. No build runs across members.
+11. **Products for the outside.** A package that people outside install goes to
+    the public registry too, as the same file.
 
 ## The polycommit
 
@@ -65,9 +68,10 @@ A polycommit records:
 
 - the members: the path and origin of each repository;
 - the exact commit of each member, and the branch a developer lands on there;
-- the toolchain: Node, the package manager, the protection tools, and pgit itself;
-- the exact third-party packages, compilers among them, and which version of each
-  every dependent gets.
+- the toolchain: Node, the protection tools, and pgit itself.
+
+Third-party packages are not in it. Each member's own lockfile names the exact ones
+the member gets, and the polycommit names the commit that holds that file.
 
 That is everything needed to build every member. The commit is the only exact
 coordinate. A branch moves, so it says where a developer continues working and is
@@ -109,30 +113,55 @@ its build. And nothing shows that a polycommit builds until something asks for i
 Both fall on the hot channel only (see "Hot and cold"). Everything on cold was built
 when CI tested it.
 
-## Every package builds itself
+## A member works on its own
 
-How a package is built is its member's business. pgit decides only when.
+A member is an ordinary repository. Cloned alone, without pgit, it installs, builds
+and tests with its own commands. It does not have to know that it is part of a
+polyrepo.
 
-- **Its own command, its own compiler.** A package is built by the compiler it names
-  among its dependencies, or by a build script it states where its build is more
-  than the compiler. Two packages can be on different compiler versions. pgit never
-  runs one build across packages.
-- **The same build in both places.** A workspace builds a package with the command
-  the build service uses.
-- **Nothing that can be worked out is committed.** The order packages build in, what
-  can run at the same time and which packages have changed all follow from what the
-  repositories already say. A hand-kept copy would go wrong without anyone noticing.
+- **Its tools, its configuration, its build and its tests are its own.** pgit asks
+  for no file name, no layout and no setting in them.
+- **pgit writes nothing into a member** but what the member's own install and build
+  write there.
+- **A member names nothing outside itself except packages.** No path leads from it
+  to another repository.
+- **Its own lockfile decides its third-party packages,** and its own package
+  manager's layout decides where they lie, in the polyrepo as when it is cloned
+  alone.
+- **Every committed state of a member installs alone.** A range it declares for
+  another member's package is always met by a published version. A member that
+  starts to use something new raises its range once that is published.
+- **What spans members is worked out, and committed nowhere.** The order members
+  build in, which packages have changed and where each member lies in a workspace
+  all follow from what the repositories already say. A hand-kept copy would go
+  wrong without anyone noticing.
+
+## Every member builds itself
+
+pgit decides when a member is built. How is the member's business.
+
+- **Its own script, its own tools.** A member is built by the `build` script of its
+  root `package.json`, and tested by its `test` script. Two members can be on
+  different compilers. pgit never runs one build across members.
+- **The same build in both places.** A workspace builds a member with the script
+  the build service runs.
 - **What cannot be worked out is stated once.** A member lists which of its folders
   are packages, because a folder can as well be a fixture or an example.
 - **A build is decided by what it is made from.** Every build has a fingerprint of
-  all its inputs. A package is built when something needs it and no build with its
+  all its inputs. A member is built when something needs it and no build with its
   fingerprint exists. No timestamp and no file-watcher event decides anything.
+- **Members build in the order they need each other,** and those that do not need
+  each other build at the same time. Two members may not need each other in a
+  circle.
 - **What is not declared is not there.** The worked-out order is only right if
-  every dependency is declared. An undeclared one therefore makes the build fail,
-  in a workspace and on the build service.
+  every dependency is declared. On the build service a member is built alone, with
+  the packages it declares and nothing else.
 - **Native code is built per platform, by the build service.** A package with
   native code comes as one package per platform, and its main package picks the one
   that fits the machine. Nothing is compiled when a package is installed.
+
+An editor is given nothing by pgit. It uses each member's own configuration, and
+sees a change in another member once that member is built.
 
 Details are in `builds.spec.md`.
 
@@ -151,8 +180,9 @@ This is the invariant the rest exists to protect, so it is stated exactly.
 - **One copy of each internal package.** However a member is held, the whole
   workspace resolves each internal package to a single place. A packaged member that
   depends on a member held as source uses that source.
-- **Third-party packages resolve identically in every mix.** They come from the set
-  the polycommit records, never from what a developer's machine happens to choose.
+- **Third-party packages resolve identically in every mix.** A member gets what its
+  own lockfile names, never what a developer's machine happens to choose. It gets
+  the same when it is cloned alone.
 - **Node and the browser resolve alike.** No bundler is involved. A generated
   import map gives every package the same dependencies in a browser that it has in
   Node.
@@ -170,9 +200,9 @@ against members the developer cannot see.
 
 ## Fast
 
-Members held as source are linked, not installed. A package is built again only when
-what it is made from has changed, and independent packages build at the same time. A
-package the build service has already built is fetched instead of built, so a new
+Members held as source are linked, not installed. A member is built again only when
+what it is made from has changed, and independent members build at the same time. A
+member the build service has already built is fetched instead of built, so a new
 workspace compiles nothing. Running code never waits for a publish. Git operations
 run across members in parallel.
 
@@ -219,6 +249,18 @@ that changes the output does.
 Members that truly are one thing may share a version as a **lockstep group**. The
 default is independent.
 
+Many members hold products that people outside the polyrepo install. Such a
+**public package** says so in its `package.json`.
+
+- **Its stable versions go to the public registry too,** as the same file. Nothing
+  else ever leaves the polyrepo. A release sends out every public package that
+  changed.
+- **It depends only on public packages,** or nobody outside could install it.
+- **Its name has to be ours on the public registry.** No other internal name is
+  ever looked up there, so no package needs a new name.
+- **Someone outside installs by ranges.** The exact result is promised inside the
+  polyrepo only.
+
 Details are in `versioning.spec.md`.
 
 ## pgit builds and publishes
@@ -233,15 +275,18 @@ Only the build service builds what other people install, and only it publishes. 
 developer's machine never does, because a version must map to one commit built by
 one known toolchain.
 
-pgit is also the package tooling, despite its name. It reads and writes
-`package.json`, generates the workspace root, drives the package manager, and raises
-a member's version. There is no second tool to keep in step with it.
+pgit is also the package tooling, despite its name. It reads every member's
+`package.json` and lockfile, installs each member from them, links the internal
+packages in, and raises a member's version. There is no second tool to keep in step
+with it.
 
 Who may do what follows from what each act changes.
 
 - **Raising a version** is an ordinary commit in the member. Whoever may commit
   there may do it.
 - **Publishing a member** is for that member's owners.
+- **Making a package public** is for that member's owners too. One of them
+  confirms it once, by name. The line in `package.json` alone sends nothing out.
 - **Releasing** is for a small named group, because a release names a combination
   for good, on everyone's behalf.
 
@@ -253,13 +298,12 @@ same change that breaks compatibility, not before it.
 
 ## What it is built on
 
-- **pnpm** is the package manager that pgit drives.
-  - It keeps each file once on disk and links it into place, so a further
+- **Each member's own package manager and lockfile** say what the member gets and
+  how it is laid out.
+  - pgit makes that tree itself, for every member separately, and links the
+    internal packages in. See `workspace-root.spec.md`.
+  - It keeps each file once on disk and places it into every tree, so a further
     workspace, worktree set or preview costs almost nothing.
-  - A member can only import what its own `package.json` declares. An undeclared
-    import fails in the workspace, not later for whoever installs the package.
-  - Its overrides can pin any dependency of any dependent, which is what the
-    generated workspace root needs. See `workspace-root.spec.md`.
 - **Verdaccio**, self-hosted beside the build service, is the registry.
   - A server is needed for the build service anyway.
   - The registry holds only stable versions, so it stays small.
@@ -267,18 +311,19 @@ same change that breaks compatibility, not before it.
     repositories.
   - It keeps copies of the third-party packages it has served, so the recorded
     ones stay installable.
+  - It answers for every internal name itself, and never passes one on to the
+    public registry.
+- **The public npm registry** is where public packages also go. Only the build
+  service can publish there.
 - **burpanet** carries what pgit and the build service say to each other. The build
   service is a burpanet host, and pgit sends it requests. It is what we use between
   processes and machines everywhere else.
-- **TypeScript's language server** shows the editor the source of every other
-  package held as source, through a configuration that pgit generates. Building is
-  not its job. Every package is built by its own compiler.
 - **git** names content. The fingerprint of a build uses the names git already has
   for a package's files.
 
 ## Withheld source stays withheld
 
-Lacking source is a security boundary, not a convenience. Four things follow.
+Lacking source is a security boundary, not a convenience. Five things follow.
 
 - **Packages are readable per package, separately from repository access.** That
   separation is the boundary, in the registry and in the build service alike.
@@ -292,6 +337,8 @@ Lacking source is a security boundary, not a convenience. Four things follow.
   `protection.idea.md`.
 - **The build service holds all the source.** Apart from the repositories
   themselves it is the one place that does, and it hands out packages only.
+- **A public package is given to everyone.** Withholding a member's source keeps
+  its source back. It does not keep back what its public packages contain.
 
 Protection raises the cost of reading code. It does not stop a package that runs on
 someone's machine from being copied and run.
@@ -377,14 +424,22 @@ to each other, never to the main checkout.
   nothing.
 - **A dropped build can always be built again,** and must come out identical.
 - **One copy of each internal package** in a workspace, however its members are held.
-- **Nothing committed in a member names a path.** A package's `package.json` lists
-  internal dependencies as ordinary packages, and its build configuration names no
-  other package. What pgit generates from the polycommit decides between source and
-  package. No `file:../x` appears in a member.
-- **A package is built by its own command,** the same in a workspace and on the
-  build service.
-- **Nothing that can be worked out from the repositories is committed to any of
-  them.**
+- **A member works on its own,** without pgit, with its own tools, configuration,
+  build and tests.
+- **pgit writes nothing into a member** but what its own install and build write.
+- **Nothing committed in a member names a path outside it.** A package's
+  `package.json` lists internal dependencies as ordinary packages, and no
+  configuration reaches into another repository. What pgit generates from the
+  polycommit decides between source and package. No `file:../x` appears in a
+  member.
+- **A member is built by its own `build` script,** the same in a workspace and on
+  the build service.
+- **What spans members is worked out,** and committed nowhere.
+- **A member gets the third-party packages its own lockfile names,** in every mix
+  and when cloned alone, laid out as its own package manager lays them out.
+- **Every committed state of a member installs alone.** An internal range is always
+  met by a published version.
+- **The workspace root holds no package.**
 - **A build is decided by its inputs,** never by a timestamp or an event.
 - **An undeclared dependency makes a build fail.**
 - **Installing compiles nothing.** Native code is compiled by the build service,
@@ -395,6 +450,10 @@ to each other, never to the main checkout.
   they are not given.
 - **Only the build service builds what others install, and only it publishes.**
 - **The registry holds only stable versions.**
+- **A stable version of a public package is in both registries,** as the same file.
+- **A public package depends only on public packages.**
+- **A package goes public only after one of its owners has confirmed it by name.**
+- **An internal name is never looked up on the public registry.**
 - **A version number means one content, for good.** A number is never reused, and
   content that already has a stable version never gets another.
 - **A release contains only stable versions,** and creates the ones that are
@@ -448,18 +507,24 @@ to each other, never to the main checkout.
   the meta-repository say.
 
 - **One committed lockfile for all workspaces.** A lockfile says which packages are
-  local, so every mix of source and package has its own. The polycommit records the
-  resolutions, and each workspace's root is generated from them.
+  local, so every mix of source and package has its own. Each member keeps its own
+  lockfile, and what a workspace installs is generated from those.
+- **Third-party versions recorded in the polycommit.** A member would get one set
+  of packages alone and another in the polyrepo.
 - **One build run across all members,** such as TypeScript's build mode over a whole
   workspace. It forces one compiler version on every product, and builds a package
   differently in a workspace than on the build service.
-- **A build order kept by hand,** in a script or a project file. It repeats what the
-  packages' dependencies already say.
+- **A build order across members kept by hand,** in a script or a project file. It
+  repeats what the packages' dependencies already say.
+- **Adapting each member to pgit,** with a file name, a layout or a build command
+  that pgit chooses. A member has to work alone, the way it did before.
 - **Compiling native code when a package is installed.** The package would carry
   its native source, the compiled files would be covered by no digest, and every
   machine would need a compiler.
-- **npm as the package manager.** It copies every package into every workspace, and
-  its flat `node_modules` lets a member import what it never declared.
+- **One package manager for the whole polyrepo,** driving one install over a
+  workspace. It is stricter, and it catches an undeclared import early. But a
+  member is then installed differently in the polyrepo than alone, and where two
+  members' lockfiles disagree it cannot follow both.
 - **A registry where reading a package follows access to its repository.** Withheld
   source depends on the two being separate.
 
@@ -475,8 +540,8 @@ to each other, never to the main checkout.
   assigned, publishing and releases.
 - `channels.spec.md`: the hot and cold tips, what CI does, pull, push and merge, and
   reverting a push.
-- `builds.spec.md`: how the packages are found, how each is built, how a build is
-  decided, and what makes an undeclared dependency fail.
+- `builds.spec.md`: what a member is to pgit, how its packages are found, how a
+  build is decided, and what makes an undeclared dependency fail.
 - `workspace-root.spec.md`: what pgit generates so that every mix installs and
   resolves the same, and what the editor is given.
 - `protection.idea.md`: opt-in minification and obfuscation of a member's package.
