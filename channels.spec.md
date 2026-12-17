@@ -136,10 +136,13 @@ The merge is three-way per member, against the merge base.
 
 ## When a push is finished
 
-A push is finished when the cold tip has reached it, not when it is sent.
+A push is finished when the cold tip has reached it and nothing has reverted it. It
+is not finished when it is sent.
 
-- **`pgit status` lists the developer's own pushes that the cold tip has not
-  reached,** each as not yet tested, failed or reverted.
+- **The cold tip passes a reverted push too,** once the revert is tested. Reaching
+  it is therefore not enough by itself.
+- **`pgit status` lists the developer's own pushes that are not finished,** each as
+  not yet tested, failed or reverted.
 - **CI never names a push that the cold tip has reached.** It searches only ahead
   of the cold tip. How long a push can still be reverted for breaking its branch is
   therefore set by how long CI takes.
@@ -192,7 +195,9 @@ author knows.
   so the change is there again, on top of the revert. The developer adds what
   repairs it, and one push then sends the change and its repair together.
 - **`pgit abandon <push>` gives the change up.** The developer states that it stays
-  out. An abandoned push can still be reopened later.
+  out. An abandoned push can still be reopened later. The workspace still holds the
+  change after this, so its next push is stopped until it has taken the revert in
+  (see "A push that builds on a reverted change").
 - **Reopening ends the rejection, although nothing is repaired yet.** The repair can
   be a large piece of work, with other things ahead of it.
 - **A reopened push stays in sight until it is on the branch again.** In the
@@ -211,11 +216,18 @@ change stays in the history of its members whatever its author decides.
 Such a push is stopped. This holds for everyone, not only for the author of the
 reverted push.
 
-Where the hot tip has a revert that undoes commits which the pushed commits are
-built on, git would merge the two without a conflict. The later work would stay, and
-the reverted change would be gone from under it, unnoticed. pgit stops the push and
-names the push that was reverted. The developer brings the change back, or takes the
-revert into the workspace, and pushes again.
+A workspace builds on a reverted change when it holds the change and not its revert.
+Whatever it then has to push was made with the change in place.
+
+- **In the member that was reverted,** git would merge the later work with the
+  revert without a conflict. The later work would stay, and the change it was made
+  on would be gone from under it, unnoticed.
+- **In another member** nothing would even need merging. The work would go to the
+  branch without the change it was made and tried with.
+
+pgit stops the push and names the push that was reverted. The developer brings the
+change back, or takes the revert into the workspace with a pull, and pushes again.
+A workspace that never held the change is not stopped.
 
 A pull that brings in a revert of the developer's own push says so, and names the
 push.
@@ -261,9 +273,10 @@ cold tip of a release line. See `versioning.spec.md`.
   pushes. The cold tip only needs the newest polycommit that passes.
 - **Rewriting a branch's history.** The cold tip has to stay a point in it.
 - **A revert in the meta-repository alone,** which names the members' earlier
-  commits and leaves the members as they are. The next push to such a member
-  contains the earlier commit, so by the merge rules it wins, and the reverted
-  change is back.
+  commits and leaves the members as they are. It fails in two ways. A push from a
+  workspace that holds the change contains the earlier commit, so by the merge
+  rules it wins, and the reverted change is back. And a push from before the change
+  is refused by the member's origin, whose branch still holds the change.
 - **Waiting for the author to repair a broken push.** Everyone on cold would wait
   for one person.
 - **Telling the author of a revert by a message, or by a notice on every command.**

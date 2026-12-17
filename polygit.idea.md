@@ -335,7 +335,8 @@ and CI says which push broke it.
 
 - **Anyone on the branch can revert a broken push,** with one command and without
   waiting for its author. CI can be set to do it by itself in clear cases.
-- **A push is finished when it has reached cold,** not when it is sent.
+- **A push is finished when it has reached cold without being reverted,** not when
+  it is sent.
 - **A revert cannot be forgotten.** While a developer has a push that was reverted
   and has not dealt with it, pgit runs no command for them. They bring the change
   back, give it up, or postpone for one command at a time.
