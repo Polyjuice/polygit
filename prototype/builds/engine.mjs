@@ -2,7 +2,7 @@
 // in a workspace and on the build service, so both give a build the same fingerprint.
 //
 // Nothing here is told which packages exist, in which order they build or how. All of
-// that is worked out from the repositories.
+// that is read from the repositories or worked out from them.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -66,6 +66,8 @@ export function createPolyrepo({ lab, here, work, repos }) {
 
   /** Every package of every repository, private ones included. Filled in by prepare(). */
   const everyPackage = [];
+  /** Folders that hold a package.json and are not packages, because their repository does not list them. */
+  const unlisted = [];
   /** The packages that are published. */
   const packages = [];
   /** The build service: every build it has made, by fingerprint and by package name. */
@@ -105,14 +107,27 @@ export function createPolyrepo({ lab, here, work, repos }) {
     return { kind: "none", command: "" };
   }
 
-  /** The packages of a repository at a commit: every package.json it tracks. */
+  /**
+   * The packages of a repository at a commit: its root, and the folders that the root
+   * package.json lists under `workspaces`. A folder that is not listed is not a package,
+   * whatever it holds.
+   */
   function packagesOf(repo) {
     const files = git(["ls-tree", "-r", "--name-only", repo.commit], repo.origin).split("\n");
-    return files
-      .filter((file) => file === "package.json" || file.endsWith("/package.json"))
-      .map((file) => {
-        const manifest = JSON.parse(git(["show", `${repo.commit}:${file}`], repo.origin));
-        const dir = dirname(file); // "." for a package at the root of its repository
+    const manifestIn = (dir) => {
+      const file = dir === "." ? "package.json" : `${dir}/package.json`;
+      return files.includes(file) ? JSON.parse(git(["show", `${repo.commit}:${file}`], repo.origin)) : undefined;
+    };
+    const listed = [manifestIn(".")?.workspaces ?? []].flat().map((folder) => folder.replace(/^\.\//, "").replace(/\/$/, ""));
+    if (listed.some((folder) => typeof folder !== "string" || folder.includes("*"))) {
+      throw new Error(`${repo.name} lists its packages with a pattern, which this prototype does not read`);
+    }
+    const folders = files.filter((file) => file.endsWith("/package.json")).map((file) => dirname(file));
+    unlisted.push(...folders.filter((dir) => !listed.includes(dir)).map((dir) => `${repo.name}/${dir}`));
+    return [".", ...listed]
+      .map((dir) => [dir, manifestIn(dir)]) // "." is the root of the repository
+      .filter(([, manifest]) => manifest)
+      .map(([dir, manifest]) => {
         const has = (name) => files.includes(dir === "." ? name : `${dir}/${name}`);
         return {
           name: manifest.name,
@@ -127,11 +142,15 @@ export function createPolyrepo({ lab, here, work, repos }) {
       });
   }
 
-  function prepare() {
+  /** @param known  the third-party record, where it has been read before */
+  function prepare(known) {
     createOrigins();
     everyPackage.push(...repos.flatMap(packagesOf));
+    for (const pkg of everyPackage) {
+      if (everyPackage.filter((other) => other.name === pkg.name).length > 1) throw new Error(`two packages are named ${pkg.name}`);
+    }
     packages.push(...everyPackage.filter((pkg) => !pkg.private));
-    thirdParty = lab.recordThirdParty();
+    thirdParty = known ?? lab.recordThirdParty();
     for (const pkg of packages) {
       if (closureOf(pkg).includes(pkg.name)) throw new Error(`${pkg.name} depends on itself`);
     }
@@ -197,16 +216,25 @@ export function createPolyrepo({ lab, here, work, repos }) {
     return { repository: directory, tree: git(["write-tree"], directory, env) };
   }
 
-  /** A package's own files, and the files its repository shares between its packages. */
+  /**
+   * A package's own files, and the files of its repository that lie outside every package
+   * in a folder. `given` is what a build of it on the service is handed; an empty list
+   * stands for the whole repository.
+   */
   function sourceOf(pkg, state) {
-    const directories = everyPackage.filter((other) => other.repo === pkg.repo).map((other) => other.dir);
-    const own = pkg.dir === "." ? state.tree : git(["rev-parse", `${state.tree}:${pkg.dir}`], state.repository);
-    const shared = directories.includes(".")
-      ? []
-      : git(["ls-tree", "-r", state.tree], state.repository)
-          .split("\n")
-          .filter((line) => !directories.some((directory) => line.split("\t")[1].startsWith(`${directory}/`)));
-    return { own, shared: hashOf(...shared), sharedFiles: shared.map((line) => line.split("\t")[1]) };
+    const inFolders = everyPackage.filter((other) => other.repo === pkg.repo && other.dir !== ".").map((other) => `${other.dir}/`);
+    if (!inFolders.length) return { own: state.tree, shared: hashOf(), given: [] };
+    const pathOf = (line) => line.slice(line.indexOf("\t") + 1);
+    const outside = git(["ls-tree", "-r", state.tree], state.repository)
+      .split("\n")
+      .filter((line) => line && !inFolders.some((folder) => pathOf(line).startsWith(folder)));
+    return pkg.dir === "."
+      ? { own: hashOf(...outside), shared: hashOf(), given: outside.map(pathOf) }
+      : {
+          own: git(["rev-parse", `${state.tree}:${pkg.dir}`], state.repository),
+          shared: hashOf(...outside),
+          given: [pkg.dir, ...outside.map(pathOf)],
+        };
   }
 
   /**
@@ -458,9 +486,9 @@ export function createPolyrepo({ lab, here, work, repos }) {
   // -------------------------------------------------------------------------------------
 
   /**
-   * Build a package from a commit. It gets its own files, the files its repository shares
-   * between packages, and the packages it depends on. No other package of its repository
-   * and no other repository is there.
+   * Build a package from a commit. It gets its own files, the files of its repository that
+   * lie outside every package, and the packages it depends on. No other package of its
+   * repository and no other repository is there.
    *
    * @param origin, commit  where to build from; by default the recorded commit
    * @param label           names the build's directory
@@ -472,7 +500,7 @@ export function createPolyrepo({ lab, here, work, repos }) {
     const root = join(work, "service", `${safe(pkg.name)}-${label}`);
     const directory = join(root, pkg.repo);
     mkdirSync(directory, { recursive: true });
-    const paths = pkg.dir === "." ? [] : [pkg.dir, ...sourceOf(pkg, state).sharedFiles];
+    const paths = sourceOf(pkg, state).given;
     const archive = execFileSync("git", ["archive", "--format=tar", commit, ...paths], {
       cwd: origin,
       maxBuffer: 64 * 1024 * 1024,
@@ -638,7 +666,7 @@ export function createPolyrepo({ lab, here, work, repos }) {
   }
 
   return {
-    repos, packages, everyPackage, service, stepsRun, git,
+    repos, packages, everyPackage, unlisted, service, stepsRun, git,
     prepare, byName, closureOf, inOrder, thirdPartyOf,
     treeOfCheckout, fingerprintOf,
     createWorkspace, restore, generateEditorConfiguration,

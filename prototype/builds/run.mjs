@@ -4,12 +4,12 @@
 // not declared makes a build fail, that a build happens when its inputs changed and only
 // then, and that a build the service already made is fetched instead of made again.
 //
-//   node run.mjs [--work <dir>] [--only mixes,need,undeclared,fresh,order]
+//   node run.mjs [--work <dir>] [--only mixes,need,undeclared,fresh,order,forgotten]
 //
 // PNPM_CMD chooses the pnpm to drive. Nothing outside --work is written. The only
 // network use is the public npm registry, for the packages in recorded-third-party.json.
 
-import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,12 +17,12 @@ import { startEditor } from "../editor/lsp.mjs";
 import { createLab, parseArguments } from "../lib/polyrepo.mjs";
 import { createPolyrepo, writeJson } from "./engine.mjs";
 
-const options = parseArguments(process.argv.slice(2), "Usage: node run.mjs [--work <dir>] [--only mixes,need,undeclared,fresh,order]");
+const options = parseArguments(process.argv.slice(2), "Usage: node run.mjs [--work <dir>] [--only mixes,need,undeclared,fresh,order,forgotten]");
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WORK = resolve(options.work ?? join(tmpdir(), "pgit-builds"));
 const wants = (part) => !options.only || options.only.split(",").includes(part);
 
-/** The repositories of the polyrepo. Which packages they hold is worked out, not listed. */
+/** The repositories of the polyrepo. Which packages they hold is read from each of them. */
 const REPOS = [
   { name: "c", stable: ["@poly/c"] },
   { name: "b" },
@@ -93,7 +93,7 @@ labMembers.push(...polyrepo.packages.map((pkg) => ({ name: pkg.name, pkg: pkg.na
 const byName = polyrepo.byName;
 const compilerOf = (pkg) => thirdParty.members[pkg.name].devDependencies.typescript;
 
-console.log("The packages, as worked out from the repositories:");
+console.log("The packages that the repositories state, and what is worked out about each:");
 for (const pkg of polyrepo.packages) {
   const reads = polyrepo.closureOf(pkg).map(short).join(", ") || "nothing";
   console.log(
@@ -103,9 +103,12 @@ for (const pkg of polyrepo.packages) {
 }
 const unpublished = polyrepo.everyPackage.filter((pkg) => pkg.private).map((pkg) => pkg.name);
 console.log(`  not published, because it is marked private: ${unpublished.join(", ")}`);
+console.log(`  not a package, because its repository does not list it: ${polyrepo.unlisted.join(", ")}`);
 check(
-  "the packages were found without a list",
-  polyrepo.packages.map((pkg) => pkg.name).sort().join() === "@poly/a,@poly/b,@poly/c,@poly/d,@poly/e" && unpublished.join() === "@poly/kit-scratch",
+  "the packages are each repository's root and the folders it lists, and no other folder",
+  polyrepo.packages.map((pkg) => pkg.name).sort().join() === "@poly/a,@poly/b,@poly/c,@poly/d,@poly/e" &&
+    unpublished.join() === "@poly/kit" &&
+    polyrepo.unlisted.join() === "kit/examples/demo",
 );
 
 console.log("\nThe build service (each package alone, from its recorded commit, against the packages it depends on):");
@@ -483,6 +486,30 @@ if (wants("order")) {
     reason,
   );
   results.order = { builtBeforeC: { compiled: early.compiled, output: early.output }, inOrder: reason };
+}
+
+// ---------------------------------------------------------------------------------------
+// A package that its repository forgot to list
+// ---------------------------------------------------------------------------------------
+
+if (wants("forgotten")) {
+  console.log("\nA forgotten entry (kit lists d and not e; a depends on e):");
+  const fixture = join(WORK, "forgotten", "fixture");
+  cpSync(join(HERE, "repos"), join(fixture, "repos"), { recursive: true });
+  edit(join(fixture, "repos", "kit", "package.json"), (text) => text.replace('"workspaces": ["d", "e"]', '"workspaces": ["d"]'));
+  const other = createPolyrepo({ lab, here: fixture, work: join(WORK, "forgotten"), repos: REPOS.map((repo) => ({ ...repo })) });
+  other.prepare(thirdParty);
+  const names = other.packages.map((pkg) => pkg.name);
+  check("e is not a package", !names.includes("@poly/e") && other.unlisted.includes("kit/e"), names.join(", "));
+  let outcome = "it installs";
+  try {
+    other.createWorkspace({ name: "every-repository-as-source", source: EVERY_REPO });
+  } catch (error) {
+    outcome = error.message.split("\n").find((line) => /@poly(\/|%2F)e/i.test(line))?.trim() ?? error.message;
+  }
+  check("a workspace does not install, because a depends on a package that does not exist", outcome !== "it installs" && /@poly(\/|%2F)e/i.test(outcome), outcome);
+  console.log(`        ${outcome.slice(0, 200)}`);
+  results.forgotten = { packages: names, outcome };
 }
 
 // ---------------------------------------------------------------------------------------

@@ -1,0 +1,7 @@
+{
+  "name": "@poly/kit",
+  "version": "0.0.0",
+  "description": "The root of a repository with several packages. It lists them, and is not published itself",
+  "private": true,
+  "workspaces": ["d", "e"]
+}

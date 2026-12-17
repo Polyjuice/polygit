@@ -21,7 +21,7 @@ node prototype/builds/run.mjs
 | Option | Meaning |
 |---|---|
 | `--work <dir>` | where everything is built (default: a folder under the system's temporary directory) |
-| `--only <parts>` | run some parts: `mixes`, `need`, `undeclared`, `fresh`, `order`, separated by commas |
+| `--only <parts>` | run some parts: `mixes`, `need`, `undeclared`, `fresh`, `order`, `forgotten`, separated by commas |
 | `PNPM_CMD="…"` | the pnpm to drive |
 
 It needs `git`, `pnpm` and access to the public npm registry. It writes only to its
@@ -40,25 +40,28 @@ Four repositories (`repos/`) with five published packages:
 | `@poly/d` | `kit` | TypeScript 6.0.3 | nothing | follows from its configuration |
 | `@poly/e` | `kit` | TypeScript 6.0.3 | `d` | stated: a `build` script, because it also generates a module |
 
-- **`kit` holds several packages.** It has `d`, `e`, a private package that is never
-  published, and a configuration file that `d` and `e` share.
+- **`kit` holds several packages.** Its root `package.json` is private and lists
+  `d` and `e`. Beside them it has a configuration file that `d` and `e` share, and
+  a fixture folder with a `package.json` of its own. The fixture is not listed, so
+  it is not a package, although it carries the name of one.
 - **`a` reaches `c` and `d` only through other packages.** It reads a field of a
   type that `c` declares, without depending on `c`.
 - **The compiler is an ordinary build-time dependency of each package.** The
   third-party record (`recorded-third-party.json`) pins it per package, like any
   other dependency.
 - **A build service** builds each package alone: from its recorded commit, with only
-  its own files, the files its repository shares between packages, and the packages
-  it depends on.
+  its own files, the files of its repository that lie outside every package, and
+  the packages it depends on.
 
 ## What a repository states, and what is worked out
 
 | A repository states | pgit works out |
 |---|---|
+| which of its folders are packages: `workspaces` in its root `package.json` | |
+| `"private": true` on a package that is not published | |
 | each package's dependencies | the order of builds, and what runs at the same time |
 | its compiler and its build configuration (`tsconfig.build.json`) | its build command |
 | a `build` script, only where a build is more than the compiler | |
-| `"private": true` on a package that is not published | which packages there are |
 | | the workspace root, and a `tsconfig.json` for the editor in every package held as source |
 
 `engine.mjs` is given the names of the four repositories and nothing else.
@@ -68,7 +71,7 @@ Four repositories (`repos/`) with five published packages:
 Every build has a **fingerprint**: a hash of everything the build is made from.
 
 - the package's own files, as git names their content;
-- the files its repository shares between packages;
+- the files of its repository that lie outside every package;
 - its build command;
 - the recorded third-party packages it reaches, the compiler among them;
 - the version of Node, and of the rules in `engine.mjs`;
@@ -118,6 +121,8 @@ file is watched.
   notices a change typed into another package.
 - **Order through a package:** `a` and `c` are source and `b` between them is a
   package. As a control, `a` is built before `c`.
+- **A forgotten entry:** `kit` lists `d` and not `e`. `e` is then no package, and a
+  workspace does not install, because `a` depends on it.
 
 ## What it does not cover
 
@@ -132,6 +137,8 @@ file is watched.
   hand afterwards.
 - **A package inside the directory of another,** and an internal package used as a
   build tool by another.
+- **Patterns in a `workspaces` list,** such as `packages/*`. Only folders named
+  exactly are read.
 - **Changing a package's dependencies** in a workspace.
 - **Watching for changes,** and the time all of this takes on repositories of real
   size.
