@@ -70,7 +70,14 @@ The lockfiles disagree on purpose. `a` and `b` hold different versions of `nanoi
    - A configuration taken from another member's checkout: builds where that
      checkout is, fails on the service and where that member is a package.
    - A build that writes a file git does not ignore: refused.
-7. **Rules at a push.** A range that no published version meets, a lockfile left
+7. **Outside.** A package of ours from a repository that is not a member comes in
+   as a third-party package, with npm. It asks for an internal package that the
+   member using it never declared.
+   - Nothing is refused, and the member builds in a workspace and on the service.
+   - The internal package it asks for is a link to that package's one place, so
+     the outside package runs on the polyrepo's build.
+   - The member now reads that internal package, and is built after its member.
+8. **Rules at a push.** A range that no published version meets, a lockfile left
    behind, a circle between members, and a name taken twice are refused. A
    dependency added with npm itself is not.
 

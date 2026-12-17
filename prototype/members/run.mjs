@@ -10,7 +10,7 @@
 // It needs node, npm, git and tar, and the network for third-party packages.
 
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -361,6 +361,42 @@ try {
     const stray = await tryBoth("c", (directory) => editJson(join(directory, "package.json"), (manifest) => (manifest.scripts.build += ` && node -e "require('fs').writeFileSync('made.txt', 'x')"`)));
     check("a build that writes a file git does not ignore is refused, in a workspace", stray.here.action === "failed" && /does not ignore/.test(said(stray.here)), said(stray.here));
     check("and on the build service", stray.there.failed && /does not ignore/.test(said(stray.there)), said(stray.there));
+  }
+
+  // -------------------------------------------------------------------------------------
+  if (wanted("outside")) {
+    part("Outside: a package of ours from a repository that is not a member");
+    // The repository outside publishes its package by its own means. It asks for @poly/d.
+    const made = join(polyrepo.temporary("outside"), "h");
+    mkdirSync(made, { recursive: true });
+    const manifest = { name: "@outside/h", version: "1.0.0", type: "module", exports: { ".": { types: "./index.d.ts", default: "./index.js" } }, dependencies: { "@poly/d": "^0.3.0" } };
+    writeFileSync(join(made, "package.json"), JSON.stringify(manifest, null, 2));
+    writeFileSync(join(made, "index.js"), 'import { sum, where } from "@poly/d";\nexport const six = sum([1, 2, 3]);\nexport const dWhere = where;\n');
+    writeFileSync(join(made, "index.d.ts"), "export declare const six: number;\nexport declare const dWhere: string;\n");
+    polyrepo.npm(["pack", "--pack-destination", dirname(made)], made);
+    publish(manifest, join(dirname(made), "outside-h-1.0.0.tgz"));
+
+    // a starts to use it, the way any third-party package comes in: with npm.
+    const variant = polyrepo.variantOf("a", (directory) => {
+      appendFileSync(join(directory, ".npmrc"), `@outside:registry=${registry}/\n`);
+      polyrepo.npm(["install", "--package-lock-only", "--ignore-scripts", "@outside/h@1.0.0"], directory);
+      edit(join(directory, "src", "index.ts"), (text) => `import { dWhere, six } from "@outside/h";\nexport const outside = { dWhere, six };\n${text}`);
+    });
+    const refusals = await polyrepo.refusalsOf("a", variant.origin);
+    check("a declares it and npm pins it in the lockfile of a: nothing is refused", refusals.length === 0, refusals.join("\n"));
+    const there = await polyrepo.buildOnService("a", { ...variant, label: "outside", keep: false });
+    check("the build service builds a with it", !there.failed, `${there.output ?? ""}\n${(there.problems ?? []).join("\n")}`);
+
+    const workspace = await polyrepo.createWorkspace({ name: "outside", source: ["a", "kit"], clone: { a: variant } });
+    const result = await polyrepo.bringUpToDate(workspace, { fetch: true });
+    check("a workspace with a and kit as source builds a with it", result.states.get("a").action === "built", actionsOf(result));
+    const tree = listTree(join(workspace.root, "a"));
+    check("it lies in the tree of a as the third-party package it is", tree.get("node_modules/@outside/h")?.id === "@outside/h@1.0.0");
+    check("@poly/d, which only that package asks for, is a link to the one place of @poly/d", tree.get("node_modules/@poly/d")?.link === realpathSync(polyrepo.placeOf(workspace, "@poly/d")));
+    const snippet = "const { outside } = await import(process.argv[1]); console.log(JSON.stringify(outside));";
+    const seen = JSON.parse(run(process.execPath, ["--input-type=module", "--eval", snippet, pathToFileURL(join(workspace.root, "a", ".dist", "index.js")).href]));
+    check("so the outside package runs on the checkout of kit, not on the version its own range would pick", seen.six === 6 && realpathSync(fileURLToPath(seen.dWhere)) === realpathSync(join(workspace.root, "kit", "d", ".dist", "index.js")), JSON.stringify(seen));
+    check("and a now reads @poly/d: it is built after kit", polyrepo.readsOf(polyrepo.readMember("a", join(workspace.root, "a"))).includes("@poly/d"));
   }
 
   // -------------------------------------------------------------------------------------

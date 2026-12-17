@@ -286,6 +286,11 @@ export function createPolyrepo({ here, work, registry, publish }) {
       for (const next of namedBy(byName(name), false)) visit(next);
     };
     for (const pkg of member.packages) for (const name of namedBy(pkg, true)) visit(name);
+    // An internal package that only a third-party package of the member asks for is read too.
+    if (member.lock) {
+      const plan = planTree(member.lock, { internal: internalNames(), own, roots: ownKeys(member.lock), development: true, everyPlatform: true });
+      for (const name of plan.internalLinks) visit(name);
+    }
     return [...reads].sort();
   }
   const membersReadBy = (member) => [...new Set(readsOf(member).map((name) => byName(name).member))].sort();
