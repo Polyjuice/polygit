@@ -150,6 +150,11 @@ A member's tree is decided by content, like a build. pgit makes it again when th
 member's lockfile has changed, or the internal packages it declares, or where one
 of those lies. No timestamp decides.
 
+pgit also makes the tree again when a link of its own to an internal package no
+longer leads to that package's place. That is what a member's package manager
+leaves behind when it is run by hand. pgit checks those links each time it brings
+the workspace up to date.
+
 ## Checked after every install
 
 - Every third-party file that was placed has the checksum its member's lockfile
@@ -219,6 +224,16 @@ A change to a member's dependencies is made the member's own way, with its own
 package manager, and changes the member's lockfile in the same commit. pgit never
 writes a lockfile. It installs what the lockfile says.
 
+- **A developer runs the package manager by hand,** as in the repository alone:
+  `pnpm add zod`, for example. No pgit command stands in for it.
+- **The package manager may then install the tree its own way,** with a copy from
+  the registry where pgit had linked an internal package. In perfect-memory that
+  is `@nakedjs/server-core`, which is then no longer the checkout of naked-json.
+- **pgit puts the tree right afterwards.** The next time it brings the workspace up
+  to date, it makes the member's tree again, from the lockfile as it then is.
+- **Until then the member runs with the copy.** `pgit status` names a member whose
+  tree is not the one pgit made.
+
 ## Rejected
 
 - **One committed lockfile for the whole workspace.** It cannot fit more than one
@@ -233,6 +248,10 @@ writes a lockfile. It installs what the lockfile says.
 - **Running the member's own package manager for the install.** It copies every
   file into every tree, and it fetches every internal package from the registry
   only for pgit to replace it. A packaged member has no checkout to run it in.
+- **A pgit command for changing a member's dependencies.** Its links would never
+  break. But it is one more command to learn, the member's own package manager run
+  by hand would break them all the same, and a member is worked on with its own
+  tools.
 - **Resolving internal names through the registry.** Snapshots are not in the
   registry, and a name that is looked up can be answered by the wrong one.
 - **Paths in a member's own `package.json`.** They would fix one workspace layout

@@ -117,7 +117,8 @@ from it. Four things follow.
 The **digest** is a hash over the artifact's files, their paths and their bytes, with
 the `version` field of its `package.json` left out. The order in which that file
 lists dependencies is left out too, because a package manager can write them in an
-order that changes from one packing to the next.
+order that changes from one packing to the next. So are the versions of the packages
+in its lockstep group, which are stamped like its own.
 
 The tarball checksum cannot do this job. The version is inside the tarball, so the
 checksum changes whenever the name changes and cannot say whether the content did.
@@ -287,6 +288,8 @@ Both take one package, or a folder.
 - **`pgit version` with a path** raises `minor` or `major` in every changed package
   under it, each from its own number. An exact number is given to one package or to
   a lockstep group.
+- **A package in a lockstep group is raised with its group,** whichever of them is
+  named.
 - **Three things cannot be detected, and are stated.** Whether a package is
   published at all is its `"private"` mark. Whether it is also published outside
   is its `"access"` mark. Whether a change is minor or major is what `pgit version`
@@ -339,12 +342,35 @@ Both take one package, or a folder.
   could not install the combination that was built. This is why publishing a member
   first publishes what it depends on. When a range no longer fits, publishing is
   refused until the dependent's owner changes the range in a commit of their own.
-- **A lockstep group** shares one declared version and is published as a unit. When
-  any member of the group gets a new stable version, every member of the group is
-  published at that version, including the unchanged ones. Dependencies inside the
-  group are stamped to that exact version and are left out of the digest. This is
-  the only place exact pinning is used, and the only case where unchanged content
-  gets a new stable version.
+- **A lockstep group** is a set of packages that share one declared version and are
+  published as a unit. When any package of the group gets a new stable version,
+  every package of the group is published at that version, including the unchanged
+  ones. Dependencies inside the group are stamped to that exact version and are
+  left out of the digest. This is the only place exact pinning is used, and the
+  only case where unchanged content gets a new stable version.
+
+### Between the packages of one member
+
+pnpm lets a package name another package of its member without a version, as
+`workspace:`. A published package has a version there.
+
+- **`workspace:*` means exactly this one, so the two packages are in one lockstep
+  group.** In perfect-memory, `@perfect-memory/type` names
+  `@perfect-memory/numeric` this way. The two are published together, at one
+  number, and `type` is published naming `numeric` at that number.
+- **A group is everything that is joined this way,** through any number of
+  packages. A member whose packages all name each other with `workspace:*` is
+  published whole, at one number.
+- **The packages of a group declare one version.** A push is refused where two of
+  them differ.
+- **pgit writes the number in.** When pnpm packs, it writes the version that the
+  other package declares. Publishing gives numbers without a commit, so the
+  declared number can be behind the one the group gets.
+- **`workspace:^` and `workspace:~` are ranges like any other.** They are published
+  as pnpm writes them, as `^` or `~` of the version that the other package
+  declares. The two packages keep their own numbers, and the check at publishing
+  holds for the range.
+- **Only published packages count.** A package marked `"private"` is in no group.
 
 ## Public packages
 
@@ -562,6 +588,9 @@ has the same content as the snapshot it was created from, so it has the same map
 - **A scope on every internal name.** It would rename products that are already
   known by their names. A public package keeps its name, and only a private one
   needs a scope.
+- **A range where a package says `workspace:*`.** Each package would keep its own
+  number, and fewer versions would be made. But the published package would say
+  something else than its source, and admit versions it was never built with.
 - **A private package without a scope.** No package would be renamed, and a
   committed lockfile would still lead to our registry. But every install that
   writes the lockfile, in a member cloned alone, asks the public registry for the

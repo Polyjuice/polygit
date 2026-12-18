@@ -246,8 +246,9 @@ A build that changes nothing publishes nothing. A commit that touches only
 documentation, tests or CI configuration produces no new version. A compiler upgrade
 that changes the output does.
 
-Members that truly are one thing may share a version as a **lockstep group**. The
-default is independent.
+Packages that truly are one thing share a version as a **lockstep group**, and are
+published together. The packages of one member say so by naming each other with
+`workspace:*`. The default is independent.
 
 Many members hold products that people outside the polyrepo install. Such a
 **public package** says so in its `package.json`.
@@ -303,6 +304,9 @@ same change that breaks compatibility, not before it.
   how it is laid out.
   - pgit makes that tree itself, for every member separately, and links the
     internal packages in. See `workspace-root.spec.md`.
+  - A developer changes a member's dependencies with that package manager, by
+    hand. Where it leaves a copy from the registry in place of a link, pgit makes
+    the tree again the next time it brings the workspace up to date.
   - It keeps each file once on disk and places it into every tree, so a further
     workspace, worktree set or preview costs almost nothing.
 - **villaccio** is the registry. It is Verdaccio's registry as an Agent Village
@@ -547,13 +551,11 @@ to each other, never to the main checkout.
 
 - **Where third-party packages are kept for good.** The registry holds none, so a
   version that is withdrawn from the public registry is gone.
-- **What `workspace:*` becomes in a published package.** pnpm writes the version
-  that the other package declares. Publishing gives numbers without a commit, so
-  the declared version can be behind the published one.
-- **What happens when a developer runs a member's own package manager in a
-  workspace.** It installs the member's tree again and puts copies from the
-  registry where the links to internal packages were. pnpm 12 does that by itself
-  before it runs a script.
+- **How a script run by hand leaves the tree alone under pnpm 12.** pnpm 12
+  installs a tree again that it did not make, before every script. pgit puts the
+  tree right afterwards, but the script has by then run with copies from the
+  registry. pnpm 10 does not check, and takes a small note from pgit for its own
+  where it is told to. pnpm 12 does not take that note.
 
 - **How a package with native code says which of its files are compiled per
   platform,** and whether the compiler for them is part of the recorded toolchain.

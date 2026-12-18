@@ -99,7 +99,8 @@ else. The root of a member that only holds other packages is usually marked so.
 - **A build needs no network.**
 - **A package manager's own check of the tree is off for a script that pgit runs.**
   pnpm can check, before it runs a script, that it made the installed tree itself,
-  and install again where it did not. pgit made the tree.
+  and install again where it did not. pgit made the tree. A script that a developer
+  runs by hand has the check on. See `workspace-root.spec.md`.
 - **A build writes only files that git ignores.** Anything else would change what
   the member is made of, and with it the fingerprint of the very build that wrote
   it. Such a build is refused.
@@ -200,8 +201,9 @@ No other member is there. The build has no network and a clean environment.
 When the script has run, the service takes what it wrote as the member's built
 files, and packs each published package from them, with the member's own package
 manager. Packing can change a manifest: pnpm writes a version where the source says
-`workspace:`. What is published is the manifest in the package. See
-`versioning.spec.md`.
+`workspace:`. What is published is the manifest in the package, with the numbers
+that publishing gives: the package's own, and that of the packages in its lockstep
+group. See `versioning.spec.md`.
 
 A build script is code from a member, and it runs on the one machine that holds
 all the source. Building each member alone is what keeps one member's build from
