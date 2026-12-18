@@ -897,6 +897,95 @@ try {
 
   // -------------------------------------------------------------------------------------
   // This part goes last: its pushes move the polyrepo on.
+  if (wanted("hand")) {
+    const version = polyrepo.pnpmVersion();
+    part(`By hand: a developer runs a member's own package manager in a workspace (pnpm ${version})`);
+    await addPnpmMembers();
+    const workspace = await polyrepo.createWorkspace({ name: "hand", source: ["mem", "app"], present: ["c", "mem", "app"] });
+    await polyrepo.bringUpToDate(workspace, { fetch: true });
+    const leads = (link, name) => existsSync(link) && realpathSync(link) === realpathSync(polyrepo.placeOf(workspace, name));
+    const changedIn = (directory) => polyrepo.git(["status", "--porcelain"], directory).split("\n").filter(Boolean).map((line) => line.trim().split(/\s+/).pop()).sort().join(" ");
+    const treesOf = (result) => [...result.trees].map(([member, why]) => `${member}: ${why}`).sort().join("; ") || "no tree was made again";
+    const actionOf = (result, member) => result.states.get(member).action;
+
+    // A member that uses pnpm.
+    const memDirectory = join(workspace.root, "mem");
+    const lockOfMem = () => readFileSync(join(memDirectory, "pnpm-lock.yaml"), "utf8");
+    const toC = join(memDirectory, "core", "node_modules", "@poly", "c");
+    check("at the start the tree of mem is the one pgit made: its link to @poly/c leads to the one place of @poly/c", polyrepo.treeProblemOf(workspace, "mem") === undefined && leads(toC, "@poly/c"), polyrepo.treeProblemOf(workspace, "mem"));
+
+    polyrepo.pnpm(["add", "ms@2.1.3"], join(memDirectory, "shared", "text"));
+    const toMs = join(memDirectory, "shared", "text", "node_modules", "ms");
+    const asPnpmLinked = readlinkSync(toMs);
+    const lockAsPnpmWrote = lockOfMem();
+    const copied = !leads(toC, "@poly/c");
+    check(
+      `a developer adds a third-party package to a package of mem with pnpm add. pnpm changes that package.json and the lockfile. pnpm ${version.split(".")[0]} ${copied ? "also puts a copy of @poly/c from the registry where pgit's link was" : "leaves pgit's link to @poly/c where it was"}`,
+      changedIn(memDirectory) === "pnpm-lock.yaml shared/text/package.json" && (!copied || realpathSync(toC).startsWith(join(realpathSync(memDirectory), "node_modules", ".pnpm"))),
+      `${changedIn(memDirectory)}\n${realpathSync(toC)}`,
+    );
+    const afterAdd = await polyrepo.bringUpToDate(workspace);
+    check(
+      "the next time pgit brings the workspace up to date it makes the tree of mem again, from the lockfile as pnpm wrote it, and builds mem: the link is back, and the new package is linked as pnpm linked it",
+      /mem: its lockfile has changed/.test(treesOf(afterAdd)) && actionOf(afterAdd, "mem") === "built" && leads(toC, "@poly/c") && readlinkSync(toMs) === asPnpmLinked,
+      `${treesOf(afterAdd)}\n${actionsOf(afterAdd)}\n${readlinkSync(toMs)} (pnpm: ${asPnpmLinked})`,
+    );
+    check("pgit wrote nothing into mem: the lockfile is the one pnpm wrote, and git sees the same two files changed", lockOfMem() === lockAsPnpmWrote && changedIn(memDirectory) === "pnpm-lock.yaml shared/text/package.json", changedIn(memDirectory));
+
+    polyrepo.pnpm(["install", "--frozen-lockfile"], memDirectory);
+    const copyIsBack = !leads(toC, "@poly/c");
+    const afterInstall = await polyrepo.bringUpToDate(workspace);
+    check(
+      "pnpm install by hand, with nothing changed, puts the copy back. No input of mem changed, so only pgit's check of its own links can notice. It does: the tree is made again, and nothing is built",
+      copyIsBack && /mem: .* no longer leads to /.test(treesOf(afterInstall)) && actionOf(afterInstall, "mem") === "kept" && leads(toC, "@poly/c"),
+      `copy back: ${copyIsBack}\n${treesOf(afterInstall)}\n${actionsOf(afterInstall)}`,
+    );
+
+    polyrepo.pnpm(["run", "build"], memDirectory);
+    const installedAgain = !leads(toC, "@poly/c");
+    const afterScript = await polyrepo.bringUpToDate(workspace);
+    check(
+      `pnpm run build by hand, without what pgit sets for a script: pnpm ${version.split(".")[0]} ${installedAgain ? "installs the tree again first, and pgit makes it again afterwards" : "leaves the tree alone, and pgit has nothing to do"}`,
+      leads(toC, "@poly/c") && (installedAgain ? /mem: .* no longer leads to /.test(treesOf(afterScript)) : afterScript.trees.size === 0) && actionOf(afterScript, "mem") === "kept",
+      `${treesOf(afterScript)}\n${actionsOf(afterScript)}`,
+    );
+
+    // A member that uses npm.
+    const appDirectory = join(workspace.root, "app");
+    const toMem = join(appDirectory, "node_modules", "@poly", "mem");
+    check("at the start the tree of app is the one pgit made: its link to @poly/mem leads to the checkout of mem", polyrepo.treeProblemOf(workspace, "app") === undefined && leads(toMem, "@poly/mem"), polyrepo.treeProblemOf(workspace, "app"));
+    polyrepo.npm(["install", "ms@2.1.3"], appDirectory);
+    const lockAsNpmWrote = readFileSync(join(appDirectory, "package-lock.json"), "utf8");
+    check(
+      "a developer adds a third-party package to app with npm install. npm changes the package.json and the lockfile, and puts a copy of @poly/mem from the registry where the link was",
+      changedIn(appDirectory) === "package-lock.json package.json" && !leads(toMem, "@poly/mem") && !lstatSync(toMem).isSymbolicLink(),
+      `${changedIn(appDirectory)}\n${realpathSync(toMem)}`,
+    );
+    const afterNpm = await polyrepo.bringUpToDate(workspace);
+    check(
+      "pgit makes the tree of app again from the lockfile as npm wrote it, and builds app: the link is back, and the new package lies where npm put it",
+      /app: its lockfile has changed/.test(treesOf(afterNpm)) && actionOf(afterNpm, "app") === "built" && leads(toMem, "@poly/mem") && readJson(join(appDirectory, "node_modules", "ms", "package.json")).version === "2.1.3" && readFileSync(join(appDirectory, "package-lock.json"), "utf8") === lockAsNpmWrote,
+      `${treesOf(afterNpm)}\n${actionsOf(afterNpm)}`,
+    );
+    polyrepo.npm(["ci"], appDirectory);
+    const copyOfMem = !leads(toMem, "@poly/mem");
+    const afterCi = await polyrepo.bringUpToDate(workspace);
+    check(
+      "npm ci by hand, with nothing changed, puts the copy back, and pgit notices by its link: the tree is made again, and nothing is built",
+      copyOfMem && /app: .* no longer leads to /.test(treesOf(afterCi)) && actionOf(afterCi, "app") === "kept" && leads(toMem, "@poly/mem"),
+      `copy back: ${copyOfMem}\n${treesOf(afterCi)}\n${actionsOf(afterCi)}`,
+    );
+
+    polyrepo.npm(["run", "build"], appDirectory);
+    check("npm run build by hand leaves the tree alone: npm does not look at the tree before it runs a script", leads(toMem, "@poly/mem") && polyrepo.treeProblemOf(workspace, "app") === undefined, polyrepo.treeProblemOf(workspace, "app"));
+
+    const ofMem = await polyrepo.testIn(workspace, "mem");
+    const ofApp = await polyrepo.testIn(workspace, "app");
+    check("after all of it, the tests of mem and of app pass, each run by its own script in the tree pgit made", ofMem.ok && ofApp.ok, `${ofMem.output}\n${ofApp.output}`);
+    const quiet = await polyrepo.bringUpToDate(workspace);
+    check("and with nothing done by hand, no tree is made again and nothing is built", quiet.trees.size === 0 && actionsOf(quiet) === "app:kept mem:kept", `${treesOf(quiet)}\n${actionsOf(quiet)}`);
+  }
+
   if (wanted("ci")) {
     part("Tests and CI: each member's own test script, run for the members whose inputs changed");
     await addPnpmMembers();

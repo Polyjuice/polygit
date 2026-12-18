@@ -10,7 +10,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { specifiersIn } from "../typescript-and-import-maps/import-map.mjs";
@@ -467,9 +467,11 @@ export function createPolyrepo({ here, work, registry, publish }) {
       if (existsSync(join(directory, lock.packages[key].resolved))) linkTo(join(directory, lock.packages[key].resolved), join(directory, key));
     }
     // The packages of other members: one place each, wherever the lockfile would have put a copy.
-    for (const name of plan.internalLinks) linkTo(placeOf(name), join(directory, "node_modules", name));
+    const outward = [];
+    for (const name of plan.internalLinks) outward.push([join(directory, "node_modules", name), placeOf(name)]);
+    for (const [link, target] of outward) linkTo(target, link);
     for (const key of [...kept.keys()].filter(withScript)) await runInstallScripts(key, lock.packages[key], directory);
-    return plan;
+    return { ...plan, outward };
   }
 
   /**
@@ -488,6 +490,11 @@ export function createPolyrepo({ here, work, registry, publish }) {
     const besideOf = (key) => join(virtual, folderNameOf(key), "node_modules");
     const placeIn = (key) => join(besideOf(key), nameOf(key));
 
+    const outward = [];
+    const linkOut = (name, link) => {
+      outward.push([link, placeOf(name)]);
+      linkTo(placeOf(name), link);
+    };
     const kept = new Map(await Promise.all(plan.place.map(async (key) => [key, await storedCopyOf(lock.packages[packageKeyOf(key)])])));
     const manifests = new Map([...kept].map(([key, copy]) => [key, readJson(join(copy, "package.json"))]));
     // pnpm's lockfile does not say which packages have an install script: the package does.
@@ -505,7 +512,7 @@ export function createPolyrepo({ here, work, registry, publish }) {
       const { links, own, internal } = plan.bySnapshot[key];
       for (const [name, child] of Object.entries(links)) linkTo(placeIn(child), join(besideOf(key), name));
       for (const [name, path] of Object.entries(own)) linkTo(join(directory, path), join(besideOf(key), name));
-      for (const name of internal) linkTo(placeOf(name), join(besideOf(key), name));
+      for (const name of internal) linkOut(name, join(besideOf(key), name));
     }
     // In each of the member's own packages: a link for each thing it declares. Another
     // package of the member is a link to its folder, and a package of another member a link
@@ -516,14 +523,16 @@ export function createPolyrepo({ here, work, registry, publish }) {
       const modules = join(directory, id, "node_modules");
       for (const [name, key] of Object.entries(links.links)) linkTo(placeIn(key), join(modules, name));
       for (const [name, path] of Object.entries(links.own)) if (existsSync(join(directory, id, path))) linkTo(join(directory, id, path), join(modules, name));
-      for (const name of links.internal) linkTo(placeOf(name), join(modules, name));
+      for (const name of links.internal) linkOut(name, join(modules, name));
     }
     // What pnpm hoists, for third-party packages that use what they do not declare.
     const projects = member.packages.filter((pkg) => pkg.dir !== "." && pkg.name && importers.includes(pkg.dir)).map((pkg) => ({ id: pkg.dir, name: pkg.name }));
     const hoisted = hoistPlan(lock, plan, { importers, projects });
     const hoistDirectory = join(virtual, "node_modules");
     for (const [name, target] of hoisted) {
-      linkTo(target.key ? placeIn(target.key) : target.own !== undefined ? join(directory, target.own) : placeOf(target.internal), join(hoistDirectory, name));
+      if (target.key) linkTo(placeIn(target.key), join(hoistDirectory, name));
+      else if (target.own !== undefined) linkTo(join(directory, target.own), join(hoistDirectory, name));
+      else linkOut(target.internal, join(hoistDirectory, name));
     }
     // The commands: of what each own package declares, of what is hoisted, and, for a
     // package that runs an install script, its own and those of what it depends on. pnpm
@@ -539,7 +548,7 @@ export function createPolyrepo({ here, work, registry, publish }) {
     for (const key of plan.place.filter(withScript)) for (const each of [key, ...Object.values(plan.bySnapshot[key].links)]) commands(each, join(placeIn(key), "node_modules"));
 
     for (const key of plan.place.filter(withScript)) await runInstallScripts(key, { optional: lock.snapshots[key].optional, name: nameOf(key) }, directory, placeIn(key));
-    return plan;
+    return { ...plan, outward };
   }
 
   /** The part of pnpm's lockfile that a member's published packages need to run, for every platform. */
@@ -609,12 +618,41 @@ export function createPolyrepo({ here, work, registry, publish }) {
     });
   }
 
+  const treeNoteOf = (workspace, memberName) => join(workspace.root, ".polygit", "trees", `${memberName}.json`);
+  /** What a member's tree is made from: its lockfile. */
+  const treeInputsOf = (directory) => hashOf(...["pnpm-lock.yaml", "package-lock.json"].map((file) => (existsSync(join(directory, file)) ? readFileSync(join(directory, file), "utf8") : "")));
+
   /** Install a member held as source from the lockfile in its checkout, as it is right now. */
   async function installSource(workspace, memberName) {
     const directory = join(workspace.root, memberName);
     const member = readMember(memberName, directory);
     const roots = member.manager === "pnpm" ? member.packages.map((pkg) => pkg.dir) : ownKeys(member.lock);
-    return installMember({ member, directory, lock: member.lock, roots, development: true, placeOf: (name) => placeOf(workspace, name) });
+    const plan = await installMember({ member, directory, lock: member.lock, roots, development: true, placeOf: (name) => placeOf(workspace, name) });
+    // The note is pgit's own and lies outside the member: what the tree was made from, and
+    // every link in it that leads to another member.
+    writeJson(treeNoteOf(workspace, memberName), { inputs: treeInputsOf(directory), outward: plan.outward.map(([link, target]) => [relative(workspace.root, link), relative(workspace.root, target)]) });
+    return plan;
+  }
+
+  /**
+   * Whether the tree of a member held as source is still the one pgit made. The member's
+   * own package manager, run by hand, installs the tree its own way: with a copy from the
+   * registry where pgit had put a link to another member.
+   *
+   * @returns  why the tree has to be made again, or nothing
+   */
+  function treeProblemOf(workspace, memberName) {
+    const directory = join(workspace.root, memberName);
+    const noteFile = treeNoteOf(workspace, memberName);
+    if (!existsSync(noteFile)) return "pgit has not made it";
+    const note = readJson(noteFile);
+    if (note.inputs !== treeInputsOf(directory)) return "its lockfile has changed";
+    for (const [link, target] of note.outward) {
+      const at = join(workspace.root, link);
+      const leadsTo = existsSync(at) ? realpathSync(at) : undefined;
+      if (leadsTo !== realpathSync(join(workspace.root, target))) return `${link} no longer leads to ${target}`;
+    }
+    return undefined;
   }
 
   /**
@@ -1038,6 +1076,7 @@ export function createPolyrepo({ here, work, registry, publish }) {
    */
   async function bringUpToDate(workspace, { fetch: mayFetch = false, concurrency = 4 } = {}) {
     const states = new Map();
+    const trees = new Map(); // member -> why its tree was made again
     const log = [];
     let running = 0;
     let mostAtOnce = 0;
@@ -1098,6 +1137,12 @@ export function createPolyrepo({ here, work, registry, publish }) {
             const member = readMember(memberName, join(workspace.root, memberName));
             const before = await Promise.all(membersReadBy(member).filter((name) => workspace.source.has(name)).map(ensure));
             const broken = before.find((state) => state.action === "failed" || state.action === "blocked");
+            // The tree first: a build runs in the tree that pgit made, from the lockfile as it is now.
+            const tree = treeProblemOf(workspace, memberName);
+            if (tree) {
+              await installSource(workspace, memberName);
+              trees.set(memberName, tree);
+            }
             const state = broken ? { member: memberName, action: "blocked", because: broken.member } : await decide(memberName);
             states.set(memberName, state);
             return state;
@@ -1107,7 +1152,7 @@ export function createPolyrepo({ here, work, registry, publish }) {
       return settling.get(memberName);
     };
     await Promise.all([...workspace.source].map(ensure));
-    return { states, log, mostAtOnce };
+    return { states, log, mostAtOnce, trees };
   }
 
   return {
@@ -1115,7 +1160,7 @@ export function createPolyrepo({ here, work, registry, publish }) {
     testIn, testOnService, push, ci,
     git, npm, pnpm, pnpmVersion: () => pnpm(["--version"], work), temporary, readMember, byName, memberNamed, published, readsOf, membersReadBy, inCircle,
     createOrigin, buildAndPublish, variantOf, refusalsOf,
-    createWorkspace, installSource, restore, placeOf, directoryOf,
+    createWorkspace, installSource, treeProblemOf, restore, placeOf, directoryOf,
     treeOfCheckout, fingerprintOf, builtFilesOf, packagesOf, digestOfFiles, buildAndPack, buildOnService,
     bringUpToDate,
   };

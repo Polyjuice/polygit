@@ -11,7 +11,8 @@ situations.
 
 Four members use npm. The later parts add one that uses pnpm, and an npm member
 that depends on it. What the stand-in has to know about pnpm is in `pnpm.mjs`. The
-last three parts try the same workspaces in a browser, in an editor and under CI.
+last four parts try the same workspaces in a browser, in an editor, with a package
+manager run by hand, and under CI.
 
 ## Run it
 
@@ -27,7 +28,7 @@ another), and makes its checks without a browser where it does not. It writes on
 its work directory (a folder under the system's temporary directory, or `--work
 <dir>`). A run takes about two minutes once the packages are fetched.
 
-All 157 checks pass with Node 24.18.1, npm 11.21.3, git 2.51.0 and Chrome 159,
+All 170 checks pass with Node 24.18.1, npm 11.21.3, git 2.51.0 and Chrome 159,
 under pnpm 10.33.3 and under pnpm 12.29.0.
 
 ## What it sets up
@@ -222,6 +223,10 @@ repositories.
 
 ### What the pnpm part does not cover
 
+- **Lockstep groups.** The design now puts packages that name each other with
+  `workspace:*` in one group, with one declared version and one published number.
+  The stand-in publishes every package at the version it declares. Its `@poly/mem`
+  (1.0.0) names `@poly/numeric` (0.2.0) this way, which a push would now refuse.
 - **A dependency on another repository by path.** Three of the four real pnpm
   repositories have such `link:` dependencies.
 - **A package with a peer dependency that is an internal package of another
@@ -270,6 +275,40 @@ editor does. One server, the one of `a`, serves all six members.
   The package holds no declaration map and no source.
 - **A change in one member shows in another once it is built:** not while it is
   typed, and not when it is saved.
+
+## A package manager run by hand
+
+The part `hand` is a developer who runs a member's own package manager in a
+workspace, as in the repository alone. The workspace holds `mem` and `app` as source.
+
+- **`pnpm add` and `npm install <package>` change the member's `package.json` and
+  lockfile,** and nothing else that git sees.
+- **The package manager can leave a copy from the registry where pgit's link to an
+  internal package was.** Which command does it differs:
+
+  | Run by hand | pnpm 10 | pnpm 12 | npm 11 |
+  |---|---|---|---|
+  | add a package | leaves the link | copy | copy |
+  | install again, nothing changed | copy | copy | copy |
+  | run a script | leaves the link | copy | leaves the link |
+
+- **The stand-in keeps a note of each tree it makes,** outside the member: a hash of
+  the lockfile, and every link that leads to another member.
+- **Each time it brings the workspace up to date, it compares.** Where the lockfile
+  changed or a link no longer leads to its place, it makes the tree again from the
+  lockfile as it then is. The link is back, and the new package lies where the
+  package manager had put it.
+- **An install by hand with nothing changed is noticed by the links alone.** The
+  tree is made again and nothing is built.
+- **The stand-in writes nothing into the member.** The lockfile stays the one the
+  package manager wrote.
+- **pnpm's check before a script can be met under pnpm 10, and not under pnpm 12.**
+  pnpm keeps a note of its own in `node_modules`. With its check turned on, pnpm 10
+  takes five lines written by the stand-in for that note and leaves the tree alone.
+  pnpm 12 checks by default, and its note holds hashes of the lockfile and of every
+  `package.json` in a form of its own. It did not take the five lines. So under
+  pnpm 12 a script run by hand runs with the copies, until pgit is next asked for
+  something. The stand-in writes no such note.
 
 ## Tests and CI
 
