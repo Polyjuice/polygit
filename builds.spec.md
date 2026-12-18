@@ -24,13 +24,16 @@ and tests with its own commands. It does not have to know that it is part of a
 polyrepo.
 
 - **Its tools, its configuration, its build and its tests are its own.** pgit asks
-  for no file name, no layout and no setting in them.
+  for no file name, no layout and no name in them. The two settings it asks for
+  are in the table below: where its package manager finds our packages, and for
+  pnpm that it does not install before a script.
 - **pgit decides when a member is built, and nothing about how.**
 - **pgit writes nothing into a member** but what the member's own install and build
   write there: installed packages and built files.
 - **A member names nothing outside itself except packages.** No path leads to
   another repository, or to the folder above it, from a dependency or from a
   configuration. A member that reaches outside does not work on its own either.
+  A repository becomes a member only once this holds. See `polygit.idea.md`.
 - **Alone, a member takes the other members' packages from the registry,** at
   stable versions, by the ranges it declares. Every range it declares is met by a
   published version, so every committed state of a member installs alone.
@@ -43,7 +46,11 @@ polyrepo.
 | which of its folders are packages, in the list its own package manager reads | |
 | `"private": true` on a package that is not published | |
 | `"access": "public"` on a package that people outside install | |
-| a scope in the name of every package that is not public, and our registry for that scope | |
+| the name of each package, with a scope or without | |
+| where its package manager finds our packages, in its own `.npmrc` | |
+| where it uses pnpm, that pnpm does not install before it runs a script | |
+| its package manager and the exact version of it, as `packageManager` in its root `package.json` | |
+| which versions of Node each package runs on, as `engines.node` | that the polycommit's one Node is among them |
 | each package's dependencies, in its `package.json` | the order members build in, and which build at the same time |
 | the exact third-party versions it gets, in its lockfile | the third-party set of a polycommit |
 | its `build` script and its `test` script | when each is run |
@@ -89,6 +96,11 @@ else. The root of a member that only holds other packages is usually marked so.
 - **A member chooses its own tools.** A compiler is an ordinary build-time
   dependency, named by a package or once by the member's root, and pinned by the
   member's lockfile like any other. Two members can be on different compilers.
+- **A member states its package manager and the exact version of it,** as
+  `"packageManager": "pnpm@10.33.3"` in its root `package.json`. pgit and the
+  build service run exactly that version, for the script and for packing. Two
+  members can be on different versions. A push of a member that does not state it
+  is refused.
 - **What a member's root declares for building serves its packages.** What a
   package needs to run, it declares itself.
 - **pgit never runs a build across members.**
@@ -96,11 +108,19 @@ else. The root of a member that only holds other packages is usually marked so.
   of every third-party package comes from the member's lockfile, and the build of
   every internal package from the polycommit. A build that installed something
   would get around that.
+- **An install runs no script of the member's own packages.** A package manager
+  runs `install`, `postinstall` and `prepare` for a member's own packages, and
+  node-gyp where one of them has a `binding.gyp`. pgit runs none of these when it
+  makes the tree. Everything a member compiles or generates is made by its `build`
+  script, so it has a fingerprint, and others fetch it. perfect-memory compiles
+  ten native addons at install today, such as `shared/existence`, and moves that
+  into `build`.
 - **A build needs no network.**
 - **A package manager's own check of the tree is off for a script that pgit runs.**
   pnpm can check, before it runs a script, that it made the installed tree itself,
-  and install again where it did not. pgit made the tree. A script that a developer
-  runs by hand has the check on. See `workspace-root.spec.md`.
+  and install again where it did not. pgit made the tree. For a script that a
+  developer runs by hand, the member turns the check off itself. See
+  `workspace-root.spec.md`.
 - **A build writes only files that git ignores.** Anything else would change what
   the member is made of, and with it the fingerprint of the very build that wrote
   it. Such a build is refused.
@@ -132,7 +152,8 @@ The fingerprint of a build is a hash of:
 - the member's files, as git names their content, its `build` script and its
   lockfile among them;
 - the versions of Node and of pgit;
-- the platform, for a member with a package that differs by platform;
+- the platform and its builder image, for a member with a package that differs by
+  platform;
 - for every package of another member that it reads, the digest of that package as
   it is packed from its member's build.
 
@@ -148,6 +169,8 @@ The rules behind it:
   the build service does not have.
 - **Third-party packages count through the lockfile.** It is one of the member's
   files, and it names each package by its checksum, the member's tools among them.
+- **The package manager counts through the root `package.json`,** which states its
+  exact version. Two versions of pnpm can pack one package differently.
 - **A dependency counts by its package, not by its source.** A change that leaves
   a member's packages as they were builds that member and nothing else. A change
   to its tests is one.
@@ -196,7 +219,18 @@ The service builds one member at a time, alone. A build has:
 - the member's files at its recorded commit, and nothing from an earlier build;
 - the packages its packages depend on, installed as packages.
 
-No other member is there. The build has no network and a clean environment.
+No other member is there. The build has no network and a clean environment. Its
+third-party packages come from the service's own store, which keeps each of them
+for good. See `versioning.spec.md`.
+
+- **The builder has no route out while a build runs.** The network is cut for the
+  machine. It is not a sandbox around the script. What a build needs is put there
+  before it starts.
+- **A build that downloads something fails.** perfect-memory's build has node-gyp
+  download the Node headers today. On the service it takes them from the builder
+  image.
+- **In a workspace nothing cuts the network.** A build that downloads works there,
+  and only the service shows it.
 
 When the script has run, the service takes what it wrote as the member's built
 files, and packs each published package from them, with the member's own package
@@ -205,37 +239,59 @@ manager. Packing can change a manifest: pnpm writes a version where the source s
 that publishing gives: the package's own, and that of the packages in its lockstep
 group. See `versioning.spec.md`.
 
-A build script is code from a member, and it runs on the one machine that holds
-all the source. Building each member alone is what keeps one member's build from
-reading another member's source.
+A build script is code from a member, and it runs on a machine that holds all the
+source. Nothing confines it to the files it is given.
+
+- **Build scripts are trusted.** Only people who may commit to a member write its
+  script, and they are our own.
+- **Building each member alone keeps a build from reading another member by
+  mistake.** A path into another repository is not there, so such a build fails.
+- **It does not stop a script that sets out to.** Another member's source lies
+  elsewhere on the same machine. Whoever may commit to a member can, through its
+  build script, read source they are not given.
 
 ## Packages that differ by platform
 
-A package with native code is compiled for one operating system and one processor
-at a time.
+Native code is compiled for one operating system and one processor at a time. A
+member keeps its compiled files in packages of their own, one for each platform.
 
-- **It states the platforms it supports,** in the `os` and `cpu` fields of its
-  `package.json`.
-- **The build service builds its member once for every platform stated,** on a
-  builder of that platform. The platform is part of the fingerprint of such a
-  build.
-- **Each build gives a package of its own,** named after the package and the
-  platform, such as `burpanet-nodejs-darwin-arm64`. It holds the files compiled
-  for that platform, and states the one platform it fits.
-- **The main package picks the right one.** It carries the package's own name and
-  holds what is the same on every platform. It names the per-platform packages as
-  optional dependencies, at their exact versions, and loads the one that fits the
-  machine. An install brings that one and skips the others.
-- **They are published together, at one version,** as a lockstep group. See
+- **A per-platform package is an ordinary package of the member.** It states the
+  one platform it fits, in the `os` and `cpu` fields of its `package.json`, and
+  its `files` say what it holds. perfect-memory has
+  `@perfect-memory/native-darwin-arm64` and `@perfect-memory/native-linux-x64`.
+- **pgit makes no package up,** and needs no list of the files that are compiled.
+- **The member's build fills the package that fits the machine it runs on.** The
+  others stay as they are committed: a `package.json` and nothing compiled.
+- **The build service builds the member once for every platform that one of its
+  packages states,** on a builder of that platform. The platform is part of the
+  fingerprint of such a build.
+- **From each builder pgit takes the packages that fit its platform.** A package
+  that states no platform comes out the same on every builder. A difference is an
+  error.
+- **A package that needs compiled files names the per-platform packages as
+  optional dependencies.** An install brings the one that fits the machine and
+  skips the others. Which package loads the files, and how, is the member's
+  business. In perfect-memory `@perfect-memory/native` does it.
+- **Named with `workspace:*`, they are one lockstep group** with the package that
+  names them, and are published together at one version. See
   `versioning.spec.md`.
 - **Nothing is compiled when a package is installed.** No published package has an
-  install script. So no package carries native source, every compiled file has a
-  digest, and a machine that only installs needs no compiler.
-- **A workspace fetches the build for its own platform,** like any other build. A
-  developer who changes native source builds it on their own machine, for their own
-  platform.
-- **A package that states no platform comes out the same on every builder,** also
-  when its member is built once per platform.
+  install script, or carries a `binding.gyp`, which a package manager takes for
+  one. So no package carries native source, every compiled file has a digest, and
+  a machine that only installs needs no compiler.
+- **The builder runs the image that the polycommit names for its platform.** The
+  compiler, CMake, Python, the SDK and the Node headers come from the image and
+  from nowhere else. See `versioning.spec.md`.
+- **A member can compile for more Node versions than the polycommit's one,** where
+  its native code fits one line of Node at a time. The image holds the headers of
+  each, and each Node itself for the member's tests. Nothing is downloaded during
+  a build.
+- **A workspace fetches the build for its own platform,** like any other build,
+  and leaves the packages of other platforms out. A developer who changes native
+  source builds it on their own machine, for their own platform, with the
+  compiler that machine has.
+- **What a developer's machine compiled stays in that workspace.** It is served to
+  nobody. Everyone else gets the service's build of the pushed commit.
 
 ## An undeclared dependency fails
 
@@ -268,6 +324,18 @@ workspace is installed by anyone else, so the harm ends there.
 
 ## Rejected
 
+- **One npm and one pnpm for the whole polyrepo,** named by the polycommit. There
+  would be one place to upgrade. But every member would move at once, and a member
+  cloned alone would run whatever its machine has.
+- **A fresh container or virtual machine for every build on the service,** holding
+  the member's files and its installed packages and nothing else. Another member's
+  source would not be there to be read. But every build would pay for starting
+  one, and the scripts are written by our own people.
+- **A sandbox around each build,** on the machine that holds everything. It would
+  cost little. But one wrong rule shows the source.
+- **A build script that is trusted with the network too.** A build that downloads
+  would work on the service. But what it downloads is recorded nowhere, and the
+  same build could come out differently the next time.
 - **One compiler run over all members held as source,** such as TypeScript's build
   mode across a workspace. It needs one compiler version for every member, covers
   only TypeScript, and builds a member differently in a workspace than the build
@@ -307,9 +375,17 @@ workspace is installed by anyone else, so the harm ends there.
   reads.
 - **Checking the files a compiler read.** pgit would have to run the compiler
   itself, with its own options.
+- **Per-platform packages that pgit makes,** from one package that states several
+  platforms. A member would need no packages of its own for them. But the package
+  would have to tell pgit which of its files are compiled, and a member that
+  already has such packages would have to give them up.
 - **Compiling native code when a package is installed.** The package would carry
   its native source, the compiled files would be covered by no digest, and every
   machine would need a compiler.
+- **Running a member's own install scripts once its tree is made,** as its package
+  manager would. A member that compiles at install would stay as it is. But every
+  machine would compile and need a compiler, and no fingerprint would cover the
+  result.
 - **Build-time dependencies that count for tests only.** A package could then name
   a sibling for its tests and be named by it. But no internal package could be a
   tool or a configuration for another, and an internal build-time dependency would

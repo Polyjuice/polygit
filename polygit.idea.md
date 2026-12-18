@@ -68,7 +68,8 @@ A polycommit records:
 
 - the members: the path and origin of each repository;
 - the exact commit of each member, and the branch a developer lands on there;
-- the toolchain: Node, the protection tools, and pgit itself.
+- the toolchain: Node, the protection tools, pgit itself, and for each platform
+  the builder image that native code is compiled on.
 
 Third-party packages are not in it. Each member's own lockfile names the exact ones
 the member gets, and the polycommit names the commit that holds that file.
@@ -120,7 +121,9 @@ and tests with its own commands. It does not have to know that it is part of a
 polyrepo.
 
 - **Its tools, its configuration, its build and its tests are its own.** pgit asks
-  for no file name, no layout and no setting in them.
+  for no file name, no layout and no name in them, and for two settings: where
+  its package manager finds our packages, and for pnpm that it does not install
+  before a script.
 - **pgit writes nothing into a member** but what the member's own install and build
   write there.
 - **A member names nothing outside itself except packages.** No path leads from it
@@ -135,6 +138,29 @@ polyrepo.
   build in, which packages have changed and where each member lies in a workspace
   all follow from what the repositories already say. A hand-kept copy would go
   wrong without anyone noticing.
+
+## How a repository comes in
+
+A repository becomes a member once it works on its own: nothing in it reaches
+another repository by a path, and it installs alone.
+
+- **Its paths become ranges first.** A dependency such as `link:../x` or
+  `file:../x`, and a path into another repository in a configuration, give way to
+  a package and a range that a published version meets. heidi takes
+  `@perfect-memory/embedded` through `link:../perfect-memory/engine-embedded/main`
+  today.
+- **Repositories come in from the bottom.** One that reaches nobody can come
+  first, and then one that reaches only members. burpanet reaches no other
+  repository in its dependencies. Two `paths` in its `tsconfig.base.json` lead
+  into `functional` and `rescriber`, and go first. naked-json reaches only
+  burpanet.
+- **Until it comes in, a repository works as it does today,** outside the
+  polyrepo. A member can use a package of it only as a third-party package, which
+  that repository publishes itself.
+- **Two repositories that reach each other are untangled before either comes
+  in.** Members may not read each other in a circle. heidi and
+  perfect-memory-research do today, and so do flow and sir-drawalot.
+- **There is no state in between.** A member with a path does not exist.
 
 ## Every member builds itself
 
@@ -156,9 +182,10 @@ pgit decides when a member is built. How is the member's business.
 - **What is not declared is not there.** The worked-out order is only right if
   every dependency is declared. On the build service a member is built alone, with
   the packages it declares and nothing else.
-- **Native code is built per platform, by the build service.** A package with
-  native code comes as one package per platform, and its main package picks the one
-  that fits the machine. Nothing is compiled when a package is installed.
+- **Native code is built per platform, by the build service.** A member keeps
+  its compiled files in one package per platform, ordinary packages that state
+  the platform they fit. The service fills each on a builder of that platform.
+  Nothing is compiled when a package is installed.
 
 An editor is given nothing by pgit. It uses each member's own configuration, and
 sees a change in another member once that member is built.
@@ -257,11 +284,12 @@ Many members hold products that people outside the polyrepo install. Such a
   else ever leaves the polyrepo. A release sends out every public package that
   changed.
 - **It depends only on public packages,** or nobody outside could install it.
-- **Its name has to be ours on the public registry.** It can do without a scope. A
-  private package has one, which a member sends to our own registry, so no
-  private name is ever looked up outside.
+- **Its name has to be ours on the public registry.**
 - **Someone outside installs by ranges.** The exact result is promised inside the
   polyrepo only.
+
+A package's name is its own choice, with a scope or without. It is a marketing and
+packaging choice, and pgit dictates none.
 
 Details are in `versioning.spec.md`.
 
@@ -302,27 +330,39 @@ same change that breaks compatibility, not before it.
 
 - **Each member's own package manager and lockfile** say what the member gets and
   how it is laid out.
+  - The member states the package manager's exact version, and pgit and the build
+    service run that one.
   - pgit makes that tree itself, for every member separately, and links the
     internal packages in. See `workspace-root.spec.md`.
   - A developer changes a member's dependencies with that package manager, by
     hand. Where it leaves a copy from the registry in place of a link, pgit makes
     the tree again the next time it brings the workspace up to date.
+  - A script run by hand runs in the tree pgit made. pnpm can install before a
+    script, and a member that uses pnpm turns that off in its own settings.
   - It keeps each file once on disk and places it into every tree, so a further
     workspace, worktree set or preview costs almost nothing.
 - **villaccio** is the registry. It is Verdaccio's registry as an Agent Village
   extension, run by nodes of our own cluster and reached at a burpanet name.
   - Private packages lie with no outside service, and there is no registry
     machine to set up or look after.
-  - The registry holds only stable versions, so it stays small.
+  - Of our packages it holds only stable versions.
   - Who may read or publish a package is the village's answer, by package and by
     caller. It knows nothing about repositories, and nothing is served to a
     caller the village does not know.
-  - It has no upstream. It holds packages of ours only, takes nothing from the
-    public registry and passes no name on to it.
+  - It answers every name, so a member can send all its names to it. Our
+    packages it answers itself. Every other name it passes on to the public
+    registry, and keeps what it gets.
+  - It never passes on a name of ours. A private package can so do without a
+    scope, in a member that is cloned alone too.
+  - It has access to Perfect Memory and Heidi, and holds a database of all
+    packages. Every name of ours is in it.
   - It also holds packages of ours from repositories outside the polyrepo. To the
     polyrepo those are third-party packages.
 - **The public npm registry** is where third-party packages come from, and where
   public packages also go. Only the build service can publish there.
+  - The build service keeps every third-party package that a build has used, for
+    good. A version that is withdrawn from the public registry is so still there
+    for an old build and for a new workspace.
 - **burpanet** carries what pgit, the build service and the registry say to each
   other. The build service and the registry are burpanet hosts, and pgit sends
   them requests. It is what we use between processes and machines everywhere
@@ -332,7 +372,7 @@ same change that breaks compatibility, not before it.
 
 ## Withheld source stays withheld
 
-Lacking source is a security boundary, not a convenience. Five things follow.
+Lacking source is a security boundary, not a convenience. Six things follow.
 
 - **Packages are readable per package, separately from repository access.** That
   separation is the boundary, in the registry and in the build service alike.
@@ -346,6 +386,11 @@ Lacking source is a security boundary, not a convenience. Five things follow.
   `protection.idea.md`.
 - **The build service holds all the source.** Apart from the repositories
   themselves it is the one place that does, and it hands out packages only.
+- **A build script is trusted.** It runs on the build service, and nothing there
+  confines it to its own member. So the boundary holds for everyone who receives
+  packages. It does not hold against someone who may commit to a member and sets
+  out to read another through its build. The builder has no network while a
+  build runs, so what a script reads leaves only in the member's own package.
 - **A public package is given to everyone.** Withholding a member's source keeps
   its source back. It does not keep back what its public packages contain.
 
@@ -445,29 +490,35 @@ to each other, never to the main checkout.
   member.
 - **A member is built by its own `build` script,** the same in a workspace and on
   the build service.
+- **A member states its package manager and the exact version of it.**
+- **One Node for the whole polycommit,** and every member admits it in its
+  `engines.node`.
 - **What spans members is worked out,** and committed nowhere.
 - **A member gets the third-party packages its own lockfile names,** in every mix
   and when cloned alone, laid out as its own package manager lays them out.
+- **A third-party package that a build has used is kept for good,** by the build
+  service.
 - **Every committed state of a member installs alone.** An internal range is always
   met by a published version.
 - **The workspace root holds no package.**
 - **A build is decided by its inputs,** never by a timestamp or an event.
 - **An undeclared dependency makes a build fail.**
 - **Installing compiles nothing.** Native code is compiled by the build service,
-  once per platform.
+  once per platform. An install runs no script of the member's own packages:
+  what a member compiles, its `build` script compiles.
 - **Lacking source is a normal state.** Nothing fails because a developer cannot
   clone a member.
 - **Withheld source stays withheld.** Nothing a developer receives contains source
   they are not given.
 - **Only the build service builds what others install, and only it publishes.**
-- **The registry holds only stable versions.**
+- **Of our packages the registry holds only stable versions.**
 - **A stable version of a public package is in both registries,** as the same file.
 - **A public package depends only on public packages.**
 - **A package goes public only after one of its owners has confirmed it by name.**
-- **A private package has a scope,** and a member sends that scope to our own
-  registry.
-- **A private name is never looked up on the public registry,** by pgit or by a
-  member that is cloned alone.
+- **A package's name is its own choice,** with a scope or without. pgit dictates
+  none.
+- **A private name never reaches the public registry:** not from pgit, and not
+  from our registry, which a member sends its private names to.
 - **A version number means one content, for good.** A number is never reused, and
   content that already has a stable version never gets another.
 - **A release contains only stable versions,** and creates the ones that are
@@ -508,6 +559,11 @@ to each other, never to the main checkout.
   one unchanged commit would come out as many packages that differ only in number.
 - **`file:../x` in a member.** It fixes a workspace layout into a repository that
   must also build on its own from the registry.
+- **A transition in which a repository comes in with its paths,** and pgit reads
+  `link:../x` as a dependency on member x. Every repository could come in at once.
+  But pgit would have a second way to find an internal package, the member would
+  still not install alone, and the build service would have to lay repositories
+  side by side.
 - **Publishing from developer machines.** Their toolchains are not controlled, and
   a version would stop mapping to one commit.
 - **Treating "source for everything" as the main case.** Most developers lack some
@@ -546,20 +602,6 @@ to each other, never to the main checkout.
 - **A registry server of its own,** such as Verdaccio run by itself. It is one more
   machine to look after, with a port, a certificate, a configuration and a list
   of users.
-
-## Open questions
-
-- **Where third-party packages are kept for good.** The registry holds none, so a
-  version that is withdrawn from the public registry is gone.
-- **How a script run by hand leaves the tree alone under pnpm 12.** pnpm 12
-  installs a tree again that it did not make, before every script. pgit puts the
-  tree right afterwards, but the script has by then run with copies from the
-  registry. pnpm 10 does not check, and takes a small note from pgit for its own
-  where it is told to. pnpm 12 does not take that note.
-
-- **How a package with native code says which of its files are compiled per
-  platform,** and whether the compiler for them is part of the recorded toolchain.
-- **How the build service confines a build** to the files it is given.
 
 ## See also
 

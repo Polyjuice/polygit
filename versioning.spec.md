@@ -15,11 +15,12 @@ in `channels.spec.md`.
 | **Package** | What a member publishes: a directory with a `package.json` that is not marked private. A member holds one or more. |
 | **Artifact** | A package as built at one polycommit. |
 | **Digest** | The identity of an artifact's content, independent of the version it carries. |
-| **Build service** | pgit running on a server that holds the source of every member. It builds artifacts on request and is the only thing that publishes. |
+| **Build service** | pgit running on a server that holds the source of every member. It builds artifacts on request and is the only thing that publishes. It also keeps every third-party package that a build has used. |
 | **Build record** | The permanent note of one build: the fingerprint of its inputs, its digest, version and checksum. |
+| **Builder image** | The fixed set of tools that native code is compiled with on one platform: the C and C++ compiler, CMake, Python, the platform's SDK and the Node headers, at exact versions. It has a name. |
 | **Snapshot version** | An automatic prerelease version such as `3.5.0-dev.9f3a2c1`. Named from the digest. Lives in the build service's cache, never in the registry. |
 | **Stable version** | A plain semver version such as `3.5.0`. Created only by `pgit publish` or `pgit release`. The only kind in the registry. |
-| **Registry** | The polyrepo's own, private registry: villaccio, run by our own cluster. It holds every stable version of our packages, and no third-party package. |
+| **Registry** | The polyrepo's own, private registry: villaccio, run by our own cluster. It holds every stable version of our packages. It answers every other name from the public registry, and keeps what it gets. |
 | **Public registry** | The registry that people outside the polyrepo install from. It holds the stable versions of public packages. |
 | **Public package** | A package that people outside the polyrepo install. |
 | **Release line** | A branch of the meta-repository whose polycommits may be published and released, such as `main`. |
@@ -75,18 +76,54 @@ members side by side.
 Once for the whole polycommit:
 
 - The **toolchain coordinate**: the exact versions of Node, each protection tool
-  with its settings, and pgit.
+  with its settings, and pgit, and for each platform the builder image that
+  native code is compiled on.
+
+Native code is compiled with what the builder image holds, and with nothing else.
+
+- **An image is named, and never changed.** New tools are a new image, with a new
+  name.
+- **A new image is a new polycommit.** It changes the inputs of the members that
+  compile native code for that platform, and of no other member.
+- **Every image that a build has used is kept for good,** so that a dropped
+  snapshot can be made again to the recorded bytes.
+- **A platform has an image before a member can state it.** A push of a package
+  that states a platform the polycommit names no image for is refused.
+- **An image holds the Node headers that native code is compiled against,** each at
+  an exact version: those of the polycommit's Node, and of every further Node
+  that a member compiles for. It holds those further Nodes themselves too.
+- **A member can so build and test for more Node versions than the one.**
+  perfect-memory compiles every addon against the headers of Node 22.19.0, 24.18.1
+  and 26.3.1, and loads each under that Node. Which versions a member's `build`
+  compiles for, and which its `test` starts, is the member's business.
+- **pgit itself runs every script under the polycommit's one Node.**
+- **A version that the image lacks fails the build.** It comes with a new image.
+- **A developer's own machine is not an image.** See `builds.spec.md`.
+
+Every member has to admit that Node. A package says which versions of Node it runs
+on in the `engines.node` field of its `package.json`. A package that says nothing
+admits every version.
+
+- **A change of the coordinate to a Node that a package shuts out is refused,** and
+  names the package. heidi says `22.19.x`. While it does, the polyrepo stays on
+  Node 22.19.
+- **A push that narrows a range so that it shuts the polycommit's Node out is
+  refused** too.
+- **A member that needs a newer Node waits for the polyrepo,** and one that lags
+  holds the others back until it widens its range.
 
 Third-party packages are not recorded in the polycommit. Each member's own lockfile
 says which the member gets, and the polycommit names the commit that holds that
 file. A different compiler for a member is a change to its lockfile, and so a new
-commit of that member.
+commit of that member. So is a different version of its package manager, which the
+member states in its root `package.json`.
 
 ## What determines an artifact
 
 An artifact's content is a function of three things and nothing else:
 
-1. the member's commit, its `build` script included;
+1. the member's commit, its `build` script and the version of its package manager
+   included;
 2. the toolchain coordinate;
 3. the artifacts of the packages its member depends on, internal and third-party,
    its tools among them.
@@ -159,9 +196,10 @@ stands. A version has one tarball and one checksum.
 
 **The cache** holds the artifacts and has a size limit. The least recently used are
 dropped first. A dropped artifact is built again when someone next asks, from the
-inputs of the build that first produced it. The rebuild must give the recorded
-digest and checksum. If it does not, the service refuses to serve it and reports
-the mismatch.
+inputs of the build that first produced it. The third-party packages among them
+are kept by the service, so the rebuild does not wait on the public registry. The
+rebuild must give the recorded digest and checksum. If it does not, the service
+refuses to serve it and reports the mismatch.
 
 **A build that fails** is recorded as failed, with its inputs. This includes a
 member whose own commit did not change but which no longer builds against a changed
@@ -390,7 +428,8 @@ one.
   needs to run has to be public too, or nobody outside could install it. Otherwise
   publishing is refused. What it needs only for building does not count, because
   an install from outside does not bring it.
-- **Per-platform packages follow their main package.** They are public when it is.
+- **A per-platform package says for itself that it is public,** like any package.
+  A public package that names a private one is refused, as above.
 - **The public registry is sent to first.** It can refuse for reasons of its own,
   and nothing sent there can be taken back. A refusal leaves nothing published. If
   the private registry fails afterwards, running the command again completes it.
@@ -414,30 +453,51 @@ and a public version cannot be taken back. So the line alone sends nothing out.
   of another package that asks for it.
 - **A path confirms nothing.** The command takes one package name, and the package
   has to state that it is public.
-- **Per-platform packages are confirmed with their main package.**
+- **A per-platform package is confirmed by name,** like any package.
 - **The confirmation is recorded in the meta-repository,** with who gave it, where
   every developer can read it.
 
 ### Names
 
-- **A private package has a scope,** such as `@flow/core`. A package manager sends
-  a scope to the registry that a member names for it, and every other name to the
-  public registry. So a member that is cloned alone never asks the public
-  registry for a private package.
-- **A package without a scope states that it is public.** burpanet keeps its name.
-  A push that gives a published package a name with neither a scope nor that
-  statement is refused.
-- **A member names our registry for the scopes it uses,** in its own `.npmrc`. A
-  push is refused where a member depends on a private package and does not.
-- **A public package can have a scope too.** Our registry holds every stable
-  version, the public ones among them, so it answers for a whole scope.
+- **A package's name is its own choice,** with a scope or without. It is a
+  marketing and packaging choice, made for each package. pgit asks for no scope
+  and refuses no name for its form. burpanet keeps its name, and so does
+  `flow-core`.
 - **The name of a public package has to be ours on the public registry.** Before a
   package goes there for the first time, the build service checks that the name is
   free or already belongs to the polyrepo's account. Otherwise it refuses.
-- **The private registry has no upstream.** It answers for the packages it holds,
-  and passes no name on to the public registry.
 - **Inside a workspace pgit looks no internal name up at all.** See
-  `workspace-root.spec.md`.
+  `workspace-root.spec.md`. What a package is called changes nothing there.
+- **Alone, a member installs with its own package manager, which looks names up.**
+  It sends a scope to the registry that the member names for it in its `.npmrc`,
+  and every name without a scope to one registry.
+- **Our registry answers every name.** A member can so send all its names to it,
+  with one line in its own `.npmrc`. That is how a member that is cloned alone
+  gets a private package without a scope. agent-village-flow gets `flow-core`
+  this way.
+- **Our packages it answers itself. Every other name it passes on to the public
+  registry,** and it keeps what it gets.
+- **It never passes on a name of ours.** A name is ours when a member publishes a
+  package under it, or when the registry holds a package of ours from outside the
+  polyrepo. The registry keeps every name of ours in its own database. pgit tells
+  it a new name at the push that brings it, before any version exists. For such a
+  name the registry answers with what it has, or with nothing.
+- **A name that no push has brought yet is passed on like any other.** The
+  registry cannot know that it is ours. A developer who asks for such a name by
+  hand, before the member that holds it is pushed, sends the name to the public
+  registry.
+- **It passes on when each version was published,** as the public registry says
+  it. A member that takes no version younger than some days needs that. Without
+  it pnpm 10 refuses every version, and pnpm 12 takes one with nothing to tell
+  its age by.
+- **npm writes our registry's address into the lockfile, for every file,** the
+  third-party ones included. So the address of the registry has to last.
+- **A name of ours hides the public package of the same name,** for every member
+  that sends the name to our registry. perfect-memory-research holds its own
+  `@duckdb/node-bindings`, and gets that one.
+- **A member that depends on a private package sends its name to our registry,**
+  by the line for all names or by a line for its scope. A push is refused where it
+  does not, because the member would not install alone.
 
 ### What an install from outside gets
 
@@ -483,8 +543,39 @@ it does when it is cloned alone.
 - **The third-party set of a polycommit** is all of this together. It is worked
   out from the member commits and recorded nowhere else.
 
-A change to the toolchain coordinate is a new polycommit too. It changes the inputs
-of every member, and they are built again when next needed.
+A change to the toolchain coordinate is a new polycommit too. A new Node or a new
+pgit changes the inputs of every member, and they are built again when next
+needed. A new builder image changes the inputs of the members that compile native
+code for its platform.
+
+### Where third-party packages are kept
+
+The build service keeps every third-party package that a build has used, for good.
+A build can so be made again, and a workspace installed, after a version is
+withdrawn from the public registry.
+
+- **A file is kept under the checksum its lockfile gives.** Two members that name
+  the same file share it.
+- **The service fetches a file once,** from where the member's package manager
+  would take it, and verifies the checksum. After that it takes the file from its
+  own store. It fetches before a build starts. The build itself has no network.
+- **It keeps what the lockfile names for every platform,** not only what it
+  installs for its own build. The lockfile of perfect-memory names
+  `@esbuild/linux-x64` and `@esbuild/darwin-arm64`. A build on Linux installs the
+  first, and a workspace on a Mac needs the second.
+- **A workspace takes a file from the service where the service has it,** and
+  otherwise from where the member's package manager would take it. The second
+  holds for a dependency that a developer has added and not yet pushed.
+- **The build service asks by checksum, never by name.** So no name can be
+  answered with the wrong package there.
+- **The registry and the build service keep third-party files in one store.** What
+  the registry fetched from the public registry for a name is kept there for
+  good too.
+- **A package of ours from outside the polyrepo is given to those who may read it
+  in the registry,** and to nobody else.
+- **What an install script fetches for itself is not kept.**
+- **A member's package manager is kept the same way,** at every version that a
+  build has run.
 
 ### A package of ours from outside the polyrepo
 
@@ -496,7 +587,7 @@ polyrepo it is a third-party package.
 - **A member declares a range for it, and the member's lockfile pins it,** like any
   third-party package. No path leads to its repository.
 - **It can lie in the private registry,** beside the internal packages. Its name is
-  not an internal name, and has a scope like every private package.
+  not an internal name.
 - **Where it asks for a package that the polyrepo holds, it gets the polyrepo's
   build.** A workspace has one copy of each internal package, whoever asks for it.
   The range it declares for that package chooses nothing inside a workspace.
@@ -515,6 +606,8 @@ polyrepo it is a third-party package.
 | A build record | the build service | for good |
 | A release record | the meta-repository | for good |
 | A snapshot's package | the build service's cache | until dropped; rebuilt on request |
+| A third-party package that a build has used | the build service | for good |
+| A builder image that a build has used | the build service | for good |
 | The private source map of a stable version | restricted storage | for good |
 | The private source map of a snapshot | with the cached package | until dropped; rebuilt with it |
 
@@ -570,6 +663,30 @@ has the same content as the snapshot it was created from, so it has the same map
   as a third-party package.
 - **Third-party versions recorded in the polycommit,** apart from the members. A
   member would get one set of packages alone and another in the polyrepo.
+- **Native tools that a member brings as packages,** pinned in its lockfile like its
+  TypeScript compiler. A member would choose them itself. But no package holds
+  Apple's compiler and SDK.
+- **A native package for the polycommit's Node only.** Nothing more would be
+  compiled or tested. But a package whose native code fits one line of Node would
+  lose its users on every other line.
+- **Node headers that a member names and the build service fetches before a
+  build,** like third-party packages. A member would keep its own pins. But pgit
+  would need a declaration of its own to read them from.
+- **A native compiler that is not recorded.** A builder would have whatever it has.
+  But a dropped snapshot could not be made again to the recorded bytes once a
+  builder changes, so every native snapshot would have to be kept for good.
+- **A Node of its own for every member,** stated by the member like its package
+  manager. No member would hold another back. But a product runs in one process
+  under one Node, and its members would be tested under versions they never run
+  together on.
+- **Third-party packages kept nowhere of ours.** Nothing would be stored. But every
+  old build would depend on the public registry keeping every version.
+- **A registry without an upstream,** which holds packages of ours only. No name
+  could ever be passed on by mistake. But a member could send it scopes only, so
+  a member cloned alone could not get a private package without a scope.
+- **Placing a private package without a scope through pgit alone.** The registry
+  would stay as it was. But a member that needs such a package would not install
+  when it is cloned alone.
 - **A developer's machine building what others install.** Its toolchain is not
   controlled, and the developer may not hold the source of what depends on the
   change.
@@ -585,13 +702,13 @@ has the same content as the snapshot it was created from, so it has the same map
   anyone who may commit to the member, would send code out for good.
 - **The releasing group approving a package's first public version.** A member's
   owners would depend on that group to bring out their own product.
-- **A scope on every internal name.** It would rename products that are already
-  known by their names. A public package keeps its name, and only a private one
-  needs a scope.
+- **A scope that pgit asks for,** on every internal name or on every private one.
+  A stock package manager could then send our names to our registry by their
+  scope alone. But it would rename products that are known by their names, and a
+  name is a marketing and packaging choice.
+- **A list of our scopes in the meta-repository,** with a push refused under any
+  other scope. A stranger could then own no scope that we publish under. But pgit
+  would decide what a package may be called.
 - **A range where a package says `workspace:*`.** Each package would keep its own
   number, and fewer versions would be made. But the published package would say
   something else than its source, and admit versions it was never built with.
-- **A private package without a scope.** No package would be renamed, and a
-  committed lockfile would still lead to our registry. But every install that
-  writes the lockfile, in a member cloned alone, asks the public registry for the
-  name and takes what a stranger has put there.

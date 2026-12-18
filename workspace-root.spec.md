@@ -33,12 +33,19 @@ from its own lockfile, in the layout its own package manager makes.
   package manager would run it. A member that turns such scripts off, or allows
   only some, in its own configuration gets exactly that. An optional package whose
   script fails is left out, as that package manager leaves it out.
+- **No install script of the member's own packages runs.** What such a script
+  made is the work of the member's `build` script. See `builds.spec.md`.
 - **pgit knows the lockfile and the layout of every package manager its members
-  use.** Today those are npm and pnpm.
+  use.** Today those are npm and pnpm. A member states which one it uses, and the
+  exact version. See `builds.spec.md`.
 - **What a lockfile leaves out is taken from where the package manager takes it.**
   pnpm's lockfile gives a checksum and no address: the address follows from the
   registry that the member names for the package. It does not say which packages
   have an install script either: the package says so.
+- **A third-party file comes from the build service where the service has it,** by
+  its checksum, and otherwise from where the member's package manager would take
+  it. The service keeps every file that a build has used. See
+  `versioning.spec.md`.
 
 ## Internal packages are linked in
 
@@ -61,6 +68,9 @@ from its own lockfile, in the layout its own package manager makes.
   gets its third-party packages from its own member's tree.
 - **An internal package that no package of the member declares is not in its
   tree.** Importing it fails.
+- **An internal package that states another platform than the machine's is left
+  out,** as a package manager leaves out an optional dependency that does not
+  fit.
 
 ## A member held as a package
 
@@ -226,6 +236,10 @@ writes a lockfile. It installs what the lockfile says.
 
 - **A developer runs the package manager by hand,** as in the repository alone:
   `pnpm add zod`, for example. No pgit command stands in for it.
+- **By hand, the version is the developer's to get right.** The member states it.
+  pnpm started through corepack runs the stated version, and pnpm 12 does not run
+  as another version than the stated one. pnpm 10 and npm can. A push checks the
+  lockfile with the stated version.
 - **The package manager may then install the tree its own way,** with a copy from
   the registry where pgit had linked an internal package. In perfect-memory that
   is `@nakedjs/server-core`, which is then no longer the checkout of naked-json.
@@ -233,6 +247,26 @@ writes a lockfile. It installs what the lockfile says.
   to date, it makes the member's tree again, from the lockfile as it then is.
 - **Until then the member runs with the copy.** `pgit status` names a member whose
   tree is not the one pgit made.
+
+## A script run by hand
+
+A developer runs a member's scripts with its own package manager too: `pnpm test`
+in heidi, for example. The script has to run in the tree pgit made.
+
+- **npm runs a script and does not look at the tree.**
+- **pnpm can install before it runs a script,** where it finds a tree it did not
+  make itself. pnpm 12 does so unless it is told otherwise, and pnpm 10 does not.
+  The tests of heidi would then run with a copy of `@perfect-memory/embedded` from
+  the registry, and not with the checkout of perfect-memory.
+- **A member that uses pnpm turns that off itself.** It says
+  `verifyDepsBeforeRun: false` in its own `pnpm-workspace.yaml`. pnpm then runs the
+  script in the tree as it is.
+- **`warn` does as well.** pnpm then says before every script that the tree is not
+  its own, and leaves it alone. perfect-memory says `warn` today.
+- **`pgit status` names a pnpm member that says neither.** Nothing is refused: pgit
+  puts the tree right afterwards, as it does after an install by hand.
+- **Cloned alone, such a member no longer installs by itself before a script.**
+  After a pull that changes its lockfile, the developer runs `pnpm install`.
 
 ## Rejected
 
@@ -252,6 +286,11 @@ writes a lockfile. It installs what the lockfile says.
   break. But it is one more command to learn, the member's own package manager run
   by hand would break them all the same, and a member is worked on with its own
   tools.
+- **A note of pnpm's own that pgit writes into the tree,** so that pnpm's check
+  before a script passes. No member would say anything. But pnpm's note differs
+  from one pnpm version to the next, and pgit would have to follow each.
+- **Leaving pnpm's check before a script on.** No member would say anything. But
+  a script run by hand would run with copies from the registry.
 - **Resolving internal names through the registry.** Snapshots are not in the
   registry, and a name that is looked up can be answered by the wrong one.
 - **Paths in a member's own `package.json`.** They would fix one workspace layout
