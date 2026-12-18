@@ -1,0 +1,14 @@
+# This member has one package, its root.
+
+# Never take a version that was published less than seven days ago (in minutes).
+# It acts when the lockfile is written, and needs the publish times from the registry.
+minimumReleaseAge: 10080
+
+# Our own packages are wanted the moment they are published. This one has no scope,
+# so it is named here by its name.
+minimumReleaseAgeExclude:
+  - "plain-words"
+
+# pnpm does not install before it runs a script. In a workspace of the polyrepo the
+# tree is the one pgit made, and pnpm would put its own in its place.
+verifyDepsBeforeRun: false

@@ -14,6 +14,7 @@
 // PNPM_CMD chooses the pnpm to use, e.g. PNPM_CMD="corepack pnpm@12.29.0".
 
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -51,7 +52,14 @@ const part = (title) => console.log(`\n${title}`);
 
 const registryDirectory = join(work, "registry");
 mkdirSync(registryDirectory, { recursive: true });
-const registryProcess = spawn(process.execPath, [join(here, "registry.mjs"), registryDirectory], { stdio: ["ignore", "pipe", "inherit"] });
+// It answers every name: ours itself, and every other name from the public registry. The
+// names of the fixtures are never sent there: where the registry would pass one on, it
+// only writes that down.
+const registryFile = (name) => join(registryDirectory, name);
+writeFileSync(registryFile(".options.json"), JSON.stringify({ dry: ["@poly/*", "@outside/*", "plain-*"] }));
+writeFileSync(registryFile(".names.json"), "[]");
+writeFileSync(registryFile(".passed.log"), "");
+const registryProcess = spawn(process.execPath, [join(here, "registry.mjs"), registryDirectory, "https://registry.npmjs.org"], { stdio: ["ignore", "pipe", "inherit"] });
 const registry = await new Promise((resolve) => registryProcess.stdout.once("data", (chunk) => resolve(String(chunk).trim())));
 
 function publish(manifest, tarball) {
@@ -61,7 +69,15 @@ function publish(manifest, tarball) {
   writeFileSync(join(folder, `${manifest.version}.json`), JSON.stringify(manifest));
 }
 
-const polyrepo = createPolyrepo({ here, work, registry, publish });
+/** Tell the registry a name of ours. */
+function announce(name) {
+  const names = new Set(readJson(registryFile(".names.json")));
+  writeFileSync(registryFile(".names.json"), JSON.stringify([...names.add(name)]));
+}
+/** Every name the registry passed on, or would have: one entry for each time it asked about a name, and one for each file. */
+const passedOn = () => readFileSync(registryFile(".passed.log"), "utf8").split("\n").filter(Boolean);
+
+const polyrepo = createPolyrepo({ here, work, registry, publish, announce });
 const ORDER = ["c", "kit", "b", "a"];
 const versionOf = (lock, name) => lock.packages[`node_modules/${name}`]?.version;
 const edit = (file, change) => writeFileSync(file, change(readFileSync(file, "utf8")));
@@ -668,21 +684,7 @@ try {
     );
     const link = join(workspace.root, "mem", "core", "node_modules", "@poly", "c");
     check("pnpm ran those scripts and left the tree as pgit made it: the link to @poly/c still leads to its one place", realpathSync(link) === realpathSync(polyrepo.placeOf(workspace, "@poly/c")) && !existsSync(join(workspace.root, "mem", "node_modules", ".modules.yaml")), realpathSync(link));
-    {
-      // The same script, run the way a developer runs it, without what pgit sets for it.
-      const plain = await polyrepo.createWorkspace({ name: "pnpm-plain", source: ["mem"], present: ["c", "mem"] });
-      await polyrepo.bringUpToDate(plain, { fetch: true });
-      const target = join(plain.root, "mem", "core", "node_modules", "@poly", "c");
-      const before = realpathSync(target);
-      let outcome;
-      try {
-        polyrepo.pnpm(["run", "build"], join(plain.root, "mem"));
-        outcome = realpathSync(target) === before ? "left the tree alone" : "installed the tree again first, and put a copy of @poly/c from the registry where the link was";
-      } catch (error) {
-        outcome = `refused: ${String(error.message).split("\n").find((line) => /ERR_|WARN|out of sync/.test(line)) ?? "see above"}`;
-      }
-      console.log(`        (run by hand in a tree that pgit made, without that setting, pnpm ${version} ${outcome})`);
-    }
+    // The same script, run the way a developer runs it, is in the part `hand`.
 
     // Undeclared: pnpm's layout gives a package only what it declares.
     {
@@ -942,12 +944,35 @@ try {
     );
 
     polyrepo.pnpm(["run", "build"], memDirectory);
-    const installedAgain = !leads(toC, "@poly/c");
     const afterScript = await polyrepo.bringUpToDate(workspace);
     check(
-      `pnpm run build by hand, without what pgit sets for a script: pnpm ${version.split(".")[0]} ${installedAgain ? "installs the tree again first, and pgit makes it again afterwards" : "leaves the tree alone, and pgit has nothing to do"}`,
-      leads(toC, "@poly/c") && (installedAgain ? /mem: .* no longer leads to /.test(treesOf(afterScript)) : afterScript.trees.size === 0) && actionOf(afterScript, "mem") === "kept",
-      `${treesOf(afterScript)}\n${actionsOf(afterScript)}`,
+      "pnpm run build by hand, without what pgit sets for a script, leaves the tree alone: mem says in its own pnpm-workspace.yaml that pnpm is not to install before a script. pgit has nothing to do, and nothing to say about mem",
+      leads(toC, "@poly/c") && afterScript.trees.size === 0 && actionOf(afterScript, "mem") === "kept" && polyrepo.scriptProblemOf(workspace, "mem") === undefined,
+      `${treesOf(afterScript)}\n${actionsOf(afterScript)}\n${polyrepo.scriptProblemOf(workspace, "mem")}`,
+    );
+
+    // The same where the member says `warn`.
+    const settingsOfMem = join(memDirectory, "pnpm-workspace.yaml");
+    const asCommitted = readFileSync(settingsOfMem, "utf8");
+    writeFileSync(settingsOfMem, asCommitted.replace("verifyDepsBeforeRun: false", "verifyDepsBeforeRun: warn"));
+    polyrepo.pnpm(["run", "build"], memDirectory);
+    check(
+      "where mem says warn in place of false, pnpm run build by hand leaves the tree alone too, and pgit has nothing to say about mem",
+      asCommitted.includes("verifyDepsBeforeRun: false") && leads(toC, "@poly/c") && polyrepo.treeProblemOf(workspace, "mem") === undefined && polyrepo.scriptProblemOf(workspace, "mem") === undefined,
+      `${polyrepo.treeProblemOf(workspace, "mem")}\n${polyrepo.scriptProblemOf(workspace, "mem")}`,
+    );
+
+    // A member that does not say it.
+    writeFileSync(settingsOfMem, asCommitted.replace(/^verifyDepsBeforeRun:.*\n/m, ""));
+    const said = polyrepo.scriptProblemOf(workspace, "mem");
+    polyrepo.pnpm(["run", "build"], memDirectory);
+    const installedAgain = !leads(toC, "@poly/c");
+    writeFileSync(settingsOfMem, asCommitted);
+    const afterPlain = await polyrepo.bringUpToDate(workspace);
+    check(
+      `where mem does not say it, pgit names mem. pnpm run build by hand: pnpm ${version.split(".")[0]} ${installedAgain ? "installs the tree again first, with a copy of @poly/c, and pgit makes the tree again afterwards" : "leaves the tree alone all the same, and pgit has nothing to do"}`,
+      /does not say verifyDepsBeforeRun: false/.test(said ?? "") && leads(toC, "@poly/c") && (installedAgain ? /mem: .* no longer leads to /.test(treesOf(afterPlain)) : afterPlain.trees.size === 0) && actionOf(afterPlain, "mem") === "kept",
+      `${said}\n${treesOf(afterPlain)}\n${actionsOf(afterPlain)}`,
     );
 
     // A member that uses npm.
@@ -1029,6 +1054,123 @@ try {
     const takenBack = await polyrepo.ci();
     check("the push is taken back: every member is at inputs that CI has built and tested before, so nothing is built, nothing is tested, and the polycommit passes", takenBack.built.length + takenBack.tested.length === 0 && takenBack.passed, summary(takenBack));
     console.log(`        (test scripts run in this part: ${polyrepo.testsRun.length})`);
+  }
+
+  // -------------------------------------------------------------------------------------
+  // This part brings members of its own, so it comes after the others.
+  if (wanted("names")) {
+    const version = polyrepo.pnpmVersion();
+    part(`Names: packages without a scope, and a registry that answers every name (pnpm ${version})`);
+    const since = passedOn().length;
+    const namesPassedOn = () => [...new Set(passedOn().slice(since).map((entry) => entry.split(" ")[0]))];
+    const ask = async (name) => (await fetch(`${registry}/${name.replace("/", "%2f")}`)).status;
+    const isFixture = (name) => /^(@poly\/|@outside\/|plain-)/.test(name);
+    const bring = async (name) => {
+      const created = polyrepo.createOrigin(name);
+      if (created.refused) throw new Error(`the lockfile of ${name} could not be written:\n${created.refused}`);
+      await polyrepo.buildAndPublish(name);
+      return polyrepo.memberNamed(name);
+    };
+
+    // A name that no push has brought yet, and the same name once the registry is told.
+    const early = await ask("plain-later");
+    check("asked for a name of ours that no push has brought yet, the registry would pass it on to the public registry: it cannot know that the name is ours", early === 404 && namesPassedOn().includes("plain-later"), `${early} ${namesPassedOn().join(" ")}`);
+    announce("plain-later");
+    const entriesBefore = passedOn().length;
+    const told = await ask("plain-later");
+    check("once pgit has told it the name, the registry answers not found by itself and passes nothing on, although no version exists yet", told === 404 && passedOn().length === entriesBefore, `${told} ${passedOn().slice(entriesBefore).join(" ")}`);
+
+    // A package without a scope, and two members that send every name to our registry.
+    const words = await bring("words");
+    const held = await (await fetch(`${registry}/plain-words`)).json();
+    check("plain-words has no scope and does not say that it is public. The build service built it and published it under that name, and the registry answers for it", Object.keys(held.versions).join(" ") === "1.0.0" && words.packages[0].manifest.publishConfig === undefined, Object.keys(held.versions).join(" "));
+    const reader = await bring("reader");
+    const tally = await bring("tally");
+    const said = (member) => readFileSync(join(member.origin, ".npmrc"), "utf8").trim();
+    check("reader and tally each say in their own .npmrc, in one line, that every name is asked for at our registry", said(reader) === `registry=${registry}/` && said(tally) === `registry=${registry}/`, `${said(reader)}\n${said(tally)}`);
+
+    const ofNpm = Object.entries(reader.lock.packages).filter(([key]) => key).map(([key, entry]) => `${key} ${entry.resolved}`);
+    check("npm wrote the lockfile of reader through our registry: every address in it is our registry's, for plain-words and for the third-party packages alike", ofNpm.length >= 3 && ofNpm.every((line) => line.split(" ")[1].startsWith(`${registry}/`)), ofNpm.join("\n"));
+    const lockOfTally = readFileSync(join(tally.origin, "pnpm-lock.yaml"), "utf8");
+    const ofPnpm = Object.entries(tally.lock.packages).map(([key, entry]) => `${key} ${entry.resolved}`);
+    check("pnpm wrote the lockfile of tally through our registry, with its seven-day rule on. It holds no address of the public registry, and every file is found at ours", tally.manager === "pnpm" && !/registry\.npmjs\.org/.test(lockOfTally) && ofPnpm.length >= 3 && ofPnpm.every((line) => line.split(" ")[1].startsWith(`${registry}/`)), ofPnpm.join("\n"));
+    console.log(`        (pnpm's lockfile ${/tarball:/.test(lockOfTally) ? "holds an address for " + (lockOfTally.match(/tarball: \S+/g) ?? []).length + " file(s) whose name is not the usual one, and none for the others" : "holds no address at all"})`);
+
+    const third = Object.entries(reader.lock.packages).find(([key]) => key === "node_modules/nanoid")[1];
+    const bytes = Buffer.from(await (await fetch(third.resolved)).arrayBuffer());
+    check("the file our registry hands out for a third-party package has the checksum the lockfile gives: it is the public registry's file, passed on", third.integrity === `sha512-${createHash("sha512").update(bytes).digest("base64")}`, third.resolved);
+
+    // Alone: with the member's own package manager and nothing of pgit.
+    {
+      const directory = join(work, "alone", "reader");
+      polyrepo.git(["clone", "--quiet", reader.origin, directory], work);
+      polyrepo.npm(["ci"], directory);
+      polyrepo.npm(["run", "build"], directory);
+      const says = polyrepo.npm(["test"], directory);
+      const { packed, problems } = polyrepo.packagesOf(reader, directory);
+      check("reader, cloned by itself, installs with npm ci, passes its test, and gives the package the build service made: plain-words came from our registry by its name alone", /reader: ok/.test(says) && readJson(join(directory, "node_modules", "plain-words", "package.json")).version === "1.0.0" && packed["plain-reader"].digest === polyrepo.service.packages.get("plain-reader").digest && problems.length === 0, `${says}\n${problems.join("\n")}`);
+    }
+    {
+      const directory = join(work, "alone", "tally");
+      polyrepo.git(["clone", "--quiet", tally.origin, directory], work);
+      polyrepo.pnpm(["install", "--frozen-lockfile"], directory);
+      polyrepo.pnpm(["run", "build"], directory);
+      const says = polyrepo.pnpm(["run", "test"], directory);
+      const { packed, problems } = polyrepo.packagesOf(tally, directory);
+      check("tally, cloned by itself, installs with pnpm install --frozen-lockfile, passes its test, and gives the package the build service made", /tally: ok/.test(says) && packed["plain-tally"].digest === polyrepo.service.packages.get("plain-tally").digest && problems.length === 0, `${says}\n${problems.join("\n")}`);
+    }
+
+    // In a workspace.
+    const workspace = await polyrepo.createWorkspace({ name: "names", source: ["reader", "tally"], present: ["words", "reader", "tally"] });
+    await polyrepo.bringUpToDate(workspace, { fetch: true });
+    const place = realpathSync(polyrepo.placeOf(workspace, "plain-words"));
+    const links = ["reader", "tally"].map((name) => join(workspace.root, name, "node_modules", "plain-words"));
+    check("in a workspace pgit makes both trees from those lockfiles, and links plain-words into each from its one place, found by a name without a scope", links.every((link) => lstatSync(link).isSymbolicLink() && realpathSync(link) === place), links.map((link) => `${link} -> ${existsSync(link) ? realpathSync(link) : "missing"}`).join("\n"));
+    const ofReader = await polyrepo.testIn(workspace, "reader");
+    const ofTally = await polyrepo.testIn(workspace, "tally");
+    check("the tests of reader and of tally pass there, each run by its own script in the tree pgit made", ofReader.ok && ofTally.ok, `${ofReader.output}\n${ofTally.output}`);
+
+    // What the registry passed on.
+    const passedNames = namesPassedOn().filter((name) => name !== "plain-later").sort();
+    check(`in all of this the registry passed ${passedNames.length} names on to the public registry (${passedNames.join(", ")}): third-party packages, and never a name of ours`, passedNames.includes("ms") && passedNames.includes("nanoid") && !passedNames.some(isFixture), passedNames.join(" "));
+
+    // Rules at a push.
+    const asTheyAre = [...(await polyrepo.refusalsOf("reader", reader.origin)), ...(await polyrepo.refusalsOf("tally", tally.origin))];
+    check("reader and tally as they are: nothing is refused at a push", asTheyAre.length === 0, asTheyAre.join("\n"));
+    const withoutLine = polyrepo.variantOf("reader", (directory) => writeFileSync(join(directory, ".npmrc"), ""));
+    const refusals = await polyrepo.refusalsOf("reader", withoutLine.origin);
+    check("reader without that line is refused at a push: plain-words is not public, and reader would ask the public registry for it", refusals.some((line) => /plain-words, which is not public, and sends that name to https:\/\/registry\.npmjs\.org\//.test(line)), refusals.join("\n"));
+
+    // pnpm's seven-day rule, through a registry that passes names on.
+    {
+      const directory = join(polyrepo.temporary("cooldown-names"), "tally");
+      polyrepo.git(["clone", "--quiet", tally.origin, directory], work);
+      edit(join(directory, "pnpm-workspace.yaml"), (text) => text.replace(/minimumReleaseAgeExclude:\n\s+- "plain-words"\n/, ""));
+      rmSync(join(directory, "pnpm-lock.yaml"));
+      let refused = "";
+      try {
+        polyrepo.pnpm(["install", "--lockfile-only", "--no-frozen-lockfile"], directory);
+      } catch (error) {
+        refused = String(error.message);
+      }
+      check("tally takes no version that is younger than seven days. Without its line that exempts plain-words by name, pnpm cannot write its lockfile: plain-words was published a moment ago", /plain-words/.test(refused), refused || "pnpm wrote the lockfile");
+    }
+    {
+      // The same rule for a third-party package, where the registry passes on no publish times.
+      const directory = join(polyrepo.temporary("no-times"), "tally");
+      polyrepo.git(["clone", "--quiet", tally.origin, directory], work);
+      const options = readJson(registryFile(".options.json"));
+      writeFileSync(registryFile(".options.json"), JSON.stringify({ ...options, dropTimes: true }));
+      let outcome;
+      try {
+        polyrepo.pnpm(["add", "yocto-queue@1.2.2", "--lockfile-only"], directory);
+        outcome = "takes the version without them: it has nothing to tell its age by";
+      } catch (error) {
+        outcome = `refuses: ${short(String(error.message).split("\n").find((line) => /ERR_PNPM|WARN/.test(line)) ?? "see above").slice(0, 200)}`;
+      }
+      writeFileSync(registryFile(".options.json"), JSON.stringify(options));
+      console.log(`        (asked for a third-party package whose publish times the registry does not pass on, pnpm ${version} ${outcome})`);
+    }
   }
 } finally {
   registryProcess.kill();

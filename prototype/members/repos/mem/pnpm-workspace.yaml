@@ -10,6 +10,10 @@ minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   - "@poly/*"
 
+# pnpm does not install before it runs a script. In a workspace of the polyrepo the
+# tree is the one pgit made, and pnpm would put its own in its place.
+verifyDepsBeforeRun: false
+
 # pnpm runs the install script of a package only where this says so.
 allowBuilds:
   esbuild: true

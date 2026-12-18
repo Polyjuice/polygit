@@ -203,8 +203,9 @@ const ownKeys = (lock) => Object.keys(lock.packages).filter((key) => !key.includ
  * @param work      directory to build everything in
  * @param registry  address of the registry that holds the internal packages
  * @param publish   (manifest, tarball) => void: puts a stable version into that registry
+ * @param announce  (name) => void: tells that registry a name of ours, before any version of it exists
  */
-export function createPolyrepo({ here, work, registry, publish }) {
+export function createPolyrepo({ here, work, registry, publish, announce = () => {} }) {
   const git = (gitArguments, cwd, env = {}) => run("git", gitArguments, { cwd, env: { ...GIT_ENV, ...env } });
 
   // npm as the member's own package manager, without anything of the user's configuration.
@@ -224,7 +225,16 @@ export function createPolyrepo({ here, work, registry, publish }) {
     NPM_CONFIG_AUDIT: "false",
     NPM_CONFIG_PROGRESS: "false",
   };
-  const npm = (npmArguments, cwd) => run("npm", npmArguments, { cwd, env: NPM_ENV });
+  // A member can name one registry for all its names, in its own `.npmrc`. npm then asks
+  // there, and nothing set here says otherwise.
+  const namesItsOwnRegistry = (directory) => {
+    for (let at = directory; !relative(work, at).startsWith(".."); at = dirname(at)) {
+      const file = join(at, ".npmrc");
+      if (existsSync(file)) return /^\s*registry\s*=/m.test(readFileSync(file, "utf8"));
+    }
+    return false;
+  };
+  const npm = (npmArguments, cwd) => run("npm", npmArguments, { cwd, env: namesItsOwnRegistry(cwd) ? { ...NPM_ENV, NPM_CONFIG_REGISTRY: undefined } : NPM_ENV });
 
   // pnpm as the member's own package manager, in the same way. PNPM_CMD chooses which pnpm.
   const PNPM = (process.env.PNPM_CMD ?? "pnpm").split(" ");
@@ -656,6 +666,24 @@ export function createPolyrepo({ here, work, registry, publish }) {
   }
 
   /**
+   * Whether a script run by hand leaves the tree of a member held as source alone. pnpm
+   * can install before it runs a script, where it finds a tree it did not make itself. A
+   * member that uses pnpm says in its own `pnpm-workspace.yaml` that pnpm is not to:
+   * `false`, or `warn`, which only says so. What pnpm does where nothing is said differs
+   * between its versions, so saying nothing counts as leaving it on.
+   *
+   * @returns  what pgit says about the member, or nothing
+   */
+  function scriptProblemOf(workspace, memberName) {
+    if (memberNamed(memberName).manager !== "pnpm") return undefined;
+    const stated = readPnpmWorkspace(join(workspace.root, memberName)).verifyDepsBeforeRun;
+    if (stated === false || stated === "warn") return undefined;
+    return stated === undefined
+      ? "pnpm-workspace.yaml does not say verifyDepsBeforeRun: false, so pnpm may install before a script run by hand"
+      : `pnpm-workspace.yaml says verifyDepsBeforeRun: ${stated}, so a script run by hand does not run in the tree pgit made`;
+  }
+
+  /**
    * @param source   names of the members held as source
    * @param present  names of the members that are there at all; by default every member
    */
@@ -965,7 +993,14 @@ export function createPolyrepo({ here, work, registry, publish }) {
     const origin = join(work, "origins", memberName);
     rmSync(origin, { recursive: true, force: true });
     cpSync(join(here, "repos", memberName), origin, { recursive: true });
-    writeFileSync(join(origin, ".npmrc"), `@poly:registry=${registry}/\n`);
+    // Where the member's package manager finds our packages is said in its own `.npmrc`:
+    // one line for the scope, or one line that sends every name to our registry.
+    const ownNpmrc = join(origin, ".npmrc");
+    if (existsSync(ownNpmrc)) writeFileSync(ownNpmrc, readFileSync(ownNpmrc, "utf8").replaceAll("REGISTRY", registry));
+    else writeFileSync(ownNpmrc, `@poly:registry=${registry}/\n`);
+    // The registry is told a new name at the push that brings it, before any version of it
+    // exists. From then on it never passes that name on.
+    for (const pkg of readMember(memberName, origin).packages.filter((entry) => !entry.private)) announce(pkg.name);
     try {
       if (existsSync(join(origin, "pnpm-workspace.yaml"))) pnpm(["install", "--lockfile-only", "--no-frozen-lockfile"], origin);
       else npm(["install", "--package-lock-only", "--ignore-scripts"], origin);
@@ -1035,6 +1070,18 @@ export function createPolyrepo({ here, work, registry, publish }) {
         }
       }
     }
+
+    // A member that depends on a package that is not public sends its name to our registry,
+    // by a line for its scope or by the line for every name. It would not install alone otherwise.
+    const askedAt = registriesOf(directory);
+    const astray = new Set();
+    for (const pkg of member.packages) {
+      for (const name of Object.keys({ ...pkg.manifest.dependencies, ...pkg.manifest.devDependencies, ...pkg.manifest.optionalDependencies, ...pkg.manifest.peerDependencies })) {
+        if (own.has(name) || !reads(name) || reads(name).manifest.publishConfig?.access === "public") continue;
+        if (askedAt(name) !== `${registry}/`) astray.add(`${memberName} depends on ${name}, which is not public, and sends that name to ${askedAt(name)}`);
+      }
+    }
+    problems.push(...astray);
 
     // The lockfile covers everything the member declares. It is the check npm makes itself.
     if (!member.lock) problems.push(`${memberName} has dependencies and no lockfile`);
@@ -1160,7 +1207,7 @@ export function createPolyrepo({ here, work, registry, publish }) {
     testIn, testOnService, push, ci,
     git, npm, pnpm, pnpmVersion: () => pnpm(["--version"], work), temporary, readMember, byName, memberNamed, published, readsOf, membersReadBy, inCircle,
     createOrigin, buildAndPublish, variantOf, refusalsOf,
-    createWorkspace, installSource, treeProblemOf, restore, placeOf, directoryOf,
+    createWorkspace, installSource, treeProblemOf, scriptProblemOf, restore, placeOf, directoryOf,
     treeOfCheckout, fingerprintOf, builtFilesOf, packagesOf, digestOfFiles, buildAndPack, buildOnService,
     bringUpToDate,
   };

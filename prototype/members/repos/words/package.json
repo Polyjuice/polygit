@@ -1,0 +1,19 @@
+{
+  "name": "plain-words",
+  "version": "1.0.0",
+  "description": "Prototype member whose package has no scope and is not public. Other members get it by its name alone",
+  "type": "module",
+  "exports": {
+    ".": "./.dist/index.js"
+  },
+  "files": [
+    ".dist/**/*.js"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "ms": "2.1.3"
+  }
+}

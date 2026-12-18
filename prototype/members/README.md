@@ -10,9 +10,10 @@ packages in, and decides when a member's own script runs. `run.mjs` plays the
 situations.
 
 Four members use npm. The later parts add one that uses pnpm, and an npm member
-that depends on it. What the stand-in has to know about pnpm is in `pnpm.mjs`. The
-last four parts try the same workspaces in a browser, in an editor, with a package
-manager run by hand, and under CI.
+that depends on it. What the stand-in has to know about pnpm is in `pnpm.mjs`. Four
+parts try the same workspaces in a browser, in an editor, with a package manager run
+by hand, and under CI. The last part brings three members whose packages have no
+scope, and sends every name they ask for to a registry that passes names on.
 
 ## Run it
 
@@ -28,8 +29,9 @@ another), and makes its checks without a browser where it does not. It writes on
 its work directory (a folder under the system's temporary directory, or `--work
 <dir>`). A run takes about two minutes once the packages are fetched.
 
-All 170 checks pass with Node 24.18.1, npm 11.21.3, git 2.51.0 and Chrome 159,
-under pnpm 10.33.3 and under pnpm 12.29.0.
+All 187 checks pass with Node 24.18.1, npm 11.21.3, git 2.51.0 and Chrome 159,
+under pnpm 10.33.3. Under pnpm 12.29.0 the part `names` passes by itself, and the
+172 checks of the other parts passed before that part was added.
 
 ## What it sets up
 
@@ -176,7 +178,8 @@ The part `pnpm` adds two members.
   script.** Run by hand in a tree the stand-in made, `pnpm run build` put a copy of
   `@poly/c` from the registry where the link was. pnpm 10 leaves the tree alone. The
   stand-in turns that check off for the scripts it runs, and both versions then
-  leave the tree as it is.
+  leave the tree as it is. For a script run by hand, `mem` turns it off itself. See
+  "A package manager run by hand".
 - **pnpm 10 writes the dependencies of a packed package in an order that changes
   from run to run.** It happens where a package has more than one `workspace:`
   dependency. Of 25 packings of `@poly/mem`, one differed. pnpm 12 keeps the order
@@ -290,7 +293,8 @@ workspace, as in the repository alone. The workspace holds `mem` and `app` as so
   |---|---|---|---|
   | add a package | leaves the link | copy | copy |
   | install again, nothing changed | copy | copy | copy |
-  | run a script | leaves the link | copy | leaves the link |
+  | run a script, where the member says nothing | leaves the link | copy | leaves the link |
+  | run a script, where the member turns pnpm's check off | leaves the link | leaves the link | |
 
 - **The stand-in keeps a note of each tree it makes,** outside the member: a hash of
   the lockfile, and every link that leads to another member.
@@ -302,13 +306,18 @@ workspace, as in the repository alone. The workspace holds `mem` and `app` as so
   tree is made again and nothing is built.
 - **The stand-in writes nothing into the member.** The lockfile stays the one the
   package manager wrote.
-- **pnpm's check before a script can be met under pnpm 10, and not under pnpm 12.**
-  pnpm keeps a note of its own in `node_modules`. With its check turned on, pnpm 10
-  takes five lines written by the stand-in for that note and leaves the tree alone.
-  pnpm 12 checks by default, and its note holds hashes of the lockfile and of every
-  `package.json` in a form of its own. It did not take the five lines. So under
-  pnpm 12 a script run by hand runs with the copies, until pgit is next asked for
-  something. The stand-in writes no such note.
+- **A member that uses pnpm turns pnpm's check before a script off itself.** `mem`
+  says `verifyDepsBeforeRun: false` in its own `pnpm-workspace.yaml`. `pnpm run
+  build` by hand then leaves the tree alone, under pnpm 10 and under pnpm 12. With
+  `warn` in place of `false` it does too.
+- **Where the member does not say it, the stand-in names the member.** With the
+  line taken out, pnpm 12 installs the tree again before the script, and the
+  stand-in makes it again afterwards.
+- **pnpm's check could not be met from outside under pnpm 12.** pnpm keeps a note
+  of its own in `node_modules`. With its check turned on, pnpm 10 takes five lines
+  written by the stand-in for that note and leaves the tree alone. pnpm 12's note
+  holds hashes of the lockfile and of every `package.json` in a form of its own,
+  and it did not take the five lines. The stand-in writes no such note.
 
 ## Tests and CI
 
@@ -331,12 +340,61 @@ its pushes move the polyrepo on.
 - **Taking that push back costs nothing.** Every member is then at inputs that CI
   has built and tested before.
 
+## Names, and a registry that answers every name
+
+The part `names` tries what `versioning.spec.md` says under "Names". Three members
+come in. The package of `words` is `plain-words`: it has no scope and is not public.
+`reader` uses npm and `tally` uses pnpm, and both depend on it. Each says `registry=`
+ours in its own `.npmrc`, so every name it asks for goes to the stand-in's registry
+(`registry.mjs`). That registry answers our names itself, and passes every other
+name on to the public registry.
+
+- **A package without a scope is built, published and found by its name alone,** in
+  a member cloned alone and in a workspace.
+- **Both lockfiles are written through our registry.** npm's holds our registry's
+  address for every file, the third-party ones included. pnpm's holds no address of
+  the public registry: where a file lies follows from the member's one line.
+- **What our registry hands out for a third-party package is the public registry's
+  file,** with the checksum the lockfile gives.
+- **Cloned alone, each member installs with its own package manager,** passes its
+  test, and gives the package the build service made.
+- **In a workspace the stand-in makes both trees from those lockfiles,** and links
+  `plain-words` into each from its one place.
+- **The registry passed on the third-party names, and never a name of ours.** It
+  writes down every name it passes on.
+- **It has to be told a name before the first version exists.** Asked for a name
+  that no push has brought yet, it would pass the name on. Once told, it answers
+  "not found" itself. The first part shows the same: `b` asks for `@poly/c` before
+  `c` has come in, and the registry would pass that name on.
+- **A push without the line in `.npmrc` is refused.** `plain-words` is not public,
+  and `reader` would ask the public registry for it.
+- **pnpm's seven-day rule needs the publish times passed on.** With them it acts as
+  before, and a package of ours without a scope is exempted by its name. Without
+  them pnpm 10 refuses every version (`ERR_PNPM_MISSING_TIME`), and pnpm 12 takes
+  the version with nothing to tell its age by.
+
+The names of the fixtures never leave the machine. Where the registry would pass one
+on, it only writes that down.
+
+What this part does not cover:
+
+- **Who may read what.** The stand-in's registry serves every caller.
+- **Keeping for good.** It keeps what it fetched for one run.
+- **A name of ours that the public registry also has.**
+- **A registry that moves.** npm's lockfile holds the registry's address, and the
+  stand-in's address differs from run to run.
+- **File names as a real registry gives them.** The stand-in names a file of ours
+  `<version>.tgz`, so pnpm's lockfile holds an address for it. For a file with the
+  usual name it holds none.
+
 ## What it does not cover
 
 - **Yarn and bun,** and npm lockfiles older than version 3.
 - **A list of packages given as a pattern, for npm,** such as `packages/*`.
 - **Install scripts that compile,** and the script npm runs by default for a package
   with a `binding.gyp`.
+- **Install scripts of a member's own packages.** No fixture has one. pgit runs
+  none, and a package manager run alone would.
 - **CI together with the channels.** There is a polycommit here and no hot or cold
   tip. `prototype/reverts/` has the tips and no builds.
 - **A test that fails now and then,** and a test that needs more than its member's
@@ -348,6 +406,12 @@ its pushes move the polyrepo on.
   a compiler whose configuration the editor's server cannot read.
 - **A declaration map or source map that a member lists among the files of its
   package.** Here the members leave them out themselves.
+- **The version of a member's package manager.** No fixture states one. The
+  stand-in runs the npm of the machine and the pnpm that `PNPM_CMD` names.
+- **The Node a member admits.** No fixture states `engines.node`.
+- **Third-party packages kept by the build service.** The stand-in fetches every
+  third-party file from the public registry itself, and keeps one copy of it on
+  the machine.
 - **A real build service, registry and network between them.** A build here is not
   confined to its member.
 - **Snapshot versions.** Every package here has its stable version.

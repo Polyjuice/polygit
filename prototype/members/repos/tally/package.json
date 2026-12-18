@@ -1,0 +1,20 @@
+{
+  "name": "plain-tally",
+  "version": "0.1.0",
+  "description": "Prototype member that uses pnpm, sends every name to our registry, and depends on a package without a scope",
+  "type": "module",
+  "exports": {
+    ".": "./.dist/index.js"
+  },
+  "files": [
+    ".dist/**/*.js"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "ms": "2.1.2",
+    "plain-words": "^1.0.0"
+  }
+}

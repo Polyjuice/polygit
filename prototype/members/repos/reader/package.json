@@ -1,0 +1,20 @@
+{
+  "name": "plain-reader",
+  "version": "0.1.0",
+  "description": "Prototype member that uses npm, sends every name to our registry, and depends on a package without a scope",
+  "type": "module",
+  "exports": {
+    ".": "./.dist/index.js"
+  },
+  "files": [
+    ".dist/**/*.js"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "nanoid": "5.0.7",
+    "plain-words": "^1.0.0"
+  }
+}
