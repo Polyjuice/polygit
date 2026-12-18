@@ -1,0 +1,19 @@
+{
+  "name": "@poly/text",
+  "version": "0.1.0",
+  "description": "Prototype package in a pnpm member. It depends on a neighbour and on nothing else",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./.dist/index.d.ts",
+      "default": "./.dist/index.js"
+    }
+  },
+  "files": [
+    ".dist/**/*.js",
+    ".dist/**/*.d.ts"
+  ],
+  "dependencies": {
+    "@poly/numeric": "workspace:*"
+  }
+}

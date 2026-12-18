@@ -1,0 +1,10 @@
+{
+  "name": "@poly/bench",
+  "version": "0.0.0",
+  "description": "A package of the member that is not published. The pattern shared/* lists it like the others",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@poly/numeric": "workspace:*"
+  }
+}

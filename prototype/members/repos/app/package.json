@@ -1,0 +1,27 @@
+{
+  "name": "@poly/app",
+  "version": "0.1.0",
+  "description": "Prototype member that uses npm and depends on a package of a member that uses pnpm",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./.dist/index.d.ts",
+      "default": "./.dist/index.js"
+    }
+  },
+  "files": [
+    ".dist/**/*.js",
+    ".dist/**/*.d.ts"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@poly/mem": "^1.0.0",
+    "nanoid": "5.0.7"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.0"
+  }
+}

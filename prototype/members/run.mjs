@@ -5,17 +5,24 @@
 // every member from its own lockfile, links the internal packages in, and decides when a
 // member's own script runs. This file plays the situations and checks the results.
 //
+// The last part adds two more members: one that uses pnpm, and one that uses npm and
+// depends on it.
+//
 //   node prototype/members/run.mjs [--work <dir>] [--only <part,part>]
 //
-// It needs node, npm, git and tar, and the network for third-party packages.
+// It needs node, npm, pnpm, git and tar, and the network for third-party packages.
+// PNPM_CMD chooses the pnpm to use, e.g. PNPM_CMD="corepack pnpm@12.29.0".
 
-import { spawn } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { findPackage } from "../typescript-and-import-maps/import-map.mjs";
+import { findPackage, resolveThroughImportMap } from "../typescript-and-import-maps/import-map.mjs";
+import { startEditor } from "../editor/lsp.mjs";
+import { generateImportMap, reportFromBrowser, walkImports } from "./browser.mjs";
 import { createPolyrepo, hashOf, listFiles, planTree, readJson, resolveIn, run } from "./engine.mjs";
+import { folderNameOf, planPnpmTree } from "./pnpm.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const options = {};
@@ -106,6 +113,61 @@ function runProgram(workspace) {
   const seen = Object.fromEntries(Object.entries(report.resolved).map(([edge, url]) => [edge, packageOfFile(fileURLToPath(url)).id]));
   // What p-limit itself gets, from where a and from where c find it.
   for (const edge of ["a > p-limit", "c > p-limit"]) {
+    const from = packageOfFile(fileURLToPath(report.resolved[edge])).directory;
+    seen[`${edge} > yocto-queue`] = `yocto-queue@${readJson(join(findPackage(from, "yocto-queue"), "package.json")).version}`;
+  }
+  const where = Object.fromEntries(Object.entries(report.where).map(([name, url]) => [name, realpathSync(fileURLToPath(url))]));
+  return { output: report.output.replace(/\d+$/, "N"), seen, where };
+}
+
+/**
+ * Everything installed for a member in pnpm's layout: each package below `node_modules/.pnpm`
+ * with a hash of its files, each link with where it leads, and the names of the commands.
+ * A link that stays inside the member is given from the member's root.
+ */
+function listPnpmTree(directory, folders) {
+  const found = new Map();
+  const base = realpathSync(directory);
+  const inside = (path) => {
+    const real = realpathSync(path);
+    return real.startsWith(`${base}/`) ? real.slice(base.length + 1) : real;
+  };
+  const hashOfFiles = (path) => {
+    const files = listFiles(path).filter((file) => !file.split("/").includes("node_modules")).sort();
+    return hashOf(...files.flatMap((file) => [file, readFileSync(join(path, file)).toString("base64")]));
+  };
+  const scan = (modules, prefix) => {
+    if (!existsSync(modules)) return;
+    for (const name of readdirSync(modules)) {
+      if (name === ".bin") found.set(`${prefix}/.bin`, { commands: readdirSync(join(modules, name)).sort() });
+      if (name.startsWith(".")) continue;
+      for (const inner of name.startsWith("@") ? readdirSync(join(modules, name)).map((entry) => `${name}/${entry}`) : [name]) {
+        const path = join(modules, inner);
+        const key = `${prefix}/${inner}`;
+        if (lstatSync(path).isSymbolicLink()) found.set(key, { link: existsSync(path) ? inside(path) : `nowhere: ${readlinkSync(path)}` });
+        else if (existsSync(join(path, "package.json"))) {
+          const manifest = readJson(join(path, "package.json"));
+          found.set(key, { id: `${manifest.name}@${manifest.version}`, hash: hashOfFiles(path) });
+        }
+      }
+    }
+  };
+  for (const folder of folders) scan(join(directory, folder, "node_modules"), join(folder, "node_modules"));
+  const virtual = join(directory, "node_modules", ".pnpm");
+  for (const name of existsSync(virtual) ? readdirSync(virtual) : []) {
+    if (name === "node_modules") scan(join(virtual, name), "node_modules/.pnpm/node_modules");
+    else scan(join(virtual, name, "node_modules"), `node_modules/.pnpm/${name}/node_modules`);
+  }
+  return found;
+}
+
+/** Run the program of @poly/app where @poly/app lies in a workspace, and say what it saw. */
+function runApp(workspace) {
+  const entry = join(polyrepo.placeOf(workspace, "@poly/app"), ".dist", "index.js");
+  const snippet = "const { report } = await import(process.argv[1]); console.log(JSON.stringify(await report()));";
+  const report = JSON.parse(run(process.execPath, ["--input-type=module", "--eval", snippet, pathToFileURL(entry).href], { cwd: workspace.root }));
+  const seen = Object.fromEntries(Object.entries(report.resolved).map(([edge, url]) => [edge, packageOfFile(fileURLToPath(url)).id]));
+  for (const edge of ["numeric > p-limit", "c > p-limit"]) {
     const from = packageOfFile(fileURLToPath(report.resolved[edge])).directory;
     seen[`${edge} > yocto-queue`] = `yocto-queue@${readJson(join(findPackage(from, "yocto-queue"), "package.json")).version}`;
   }
@@ -358,6 +420,21 @@ try {
     const without = await tryBoth("b", outside, ["b", "c", "a"]);
     check("and in a workspace that holds kit as a package it fails too", without.here.action === "failed", said(without.here));
 
+    // A configuration in the folder above the member: the workspace root, which holds nothing.
+    const above = (directory) => editJson(join(directory, "tsconfig.json"), (config) => (config.extends = "../tsconfig.base.json"));
+    const fromRoot = await tryBoth("b", above, ["b", "c"]);
+    check("b takes its configuration from a file in the folder above it: the workspace root holds nothing, so it fails in a workspace", fromRoot.here.action === "failed" && /tsconfig\.base\.json/.test(said(fromRoot.here)), said(fromRoot.here));
+    check("and on the build service", fromRoot.there.failed && /tsconfig\.base\.json/.test(said(fromRoot.there)), said(fromRoot.there));
+    {
+      // A developer who has put such a file there by hand builds, as on our machines today.
+      const workspace = await polyrepo.createWorkspace({ name: "undeclared-root-file", source: ["b", "c"] });
+      await polyrepo.bringUpToDate(workspace, { fetch: true });
+      cpSync(join(here, "repos", "kit", "tsconfig.base.json"), join(workspace.root, "tsconfig.base.json"));
+      above(join(workspace.root, "b"));
+      const built = (await polyrepo.bringUpToDate(workspace)).states.get("b");
+      check("where a developer has put that file there by hand, b builds: only the build service shows that b does not work alone", built.action === "built", said(built));
+    }
+
     const stray = await tryBoth("c", (directory) => editJson(join(directory, "package.json"), (manifest) => (manifest.scripts.build += ` && node -e "require('fs').writeFileSync('made.txt', 'x')"`)));
     check("a build that writes a file git does not ignore is refused, in a workspace", stray.here.action === "failed" && /does not ignore/.test(said(stray.here)), said(stray.here));
     check("and on the build service", stray.there.failed && /does not ignore/.test(said(stray.there)), said(stray.there));
@@ -424,6 +501,445 @@ try {
     // The way that is not refused: the lockfile is brought up to date with npm itself.
     const proper = await checkout("a", (directory) => polyrepo.npm(["install", "--package-lock-only", "--ignore-scripts", "yocto-queue@1.2.1"], directory));
     check("a adds a dependency with npm, which also writes the lockfile: nothing is refused", proper.length === 0, proper.join("\n"));
+  }
+
+  // -------------------------------------------------------------------------------------
+  // The last parts need two more members: one that uses pnpm, and an npm member that
+  // depends on it. They come in when a part first asks for them, so that the parts above
+  // see the four members they were written for.
+  const THREE = ["c", "mem", "app"];
+  let added = false;
+  const addPnpmMembers = async () => {
+    if (added) return;
+    added = true;
+    for (const name of ["mem", "app"]) {
+      const created = polyrepo.createOrigin(name);
+      if (created.refused) throw new Error(`the lockfile of ${name} could not be written:\n${created.refused}`);
+      await polyrepo.buildAndPublish(name);
+    }
+  };
+
+  if (wanted("pnpm")) {
+    const version = polyrepo.pnpmVersion();
+    part(`Pnpm: a member that uses pnpm, beside members that use npm (pnpm ${version})`);
+    await addPnpmMembers();
+    const mem = polyrepo.memberNamed("mem");
+    const app = polyrepo.memberNamed("app");
+    const folders = mem.packages.map((pkg) => pkg.dir);
+    const said = (state) => `${state.output ?? ""}\n${(state.problems ?? []).join("\n")}`;
+    check("pnpm wrote the lockfile of mem, and pgit reads it", mem.manager === "pnpm" && mem.lock.lockfileVersion === "9.0" && Object.keys(mem.lock.snapshots).length > 20, `${Object.keys(mem.lock.snapshots).length} entries`);
+    check("the list in pnpm-workspace.yaml gives the packages of mem, a pattern among it; a folder it does not name is not a package", folders.join(" ") === ". core shared/bench shared/numeric shared/text", folders.join(" "));
+    const publishedNames = polyrepo.published(mem).map((pkg) => pkg.name).sort().join(" ");
+    check("the build service built mem alone, in a tree that pgit laid out as pnpm does, and published three packages; the private one is not published", publishedNames === "@poly/mem @poly/numeric @poly/text" && polyrepo.service.packages.has("@poly/mem") && !polyrepo.service.packages.has("@poly/bench"), publishedNames);
+    const packed = readJson(join(registryDirectory, "@poly+mem", "1.0.0.json")).dependencies;
+    check("where the source says workspace:, the published package says a version", packed["@poly/numeric"] === "0.2.0" && packed["@poly/text"] === "^0.1.0" && mem.packages.find((pkg) => pkg.name === "@poly/mem").manifest.dependencies["@poly/numeric"] === "workspace:*", JSON.stringify(packed));
+    {
+      // pnpm 10 lists the dependencies of a packed package in an order that changes from run to run.
+      const manifest = readJson(join(registryDirectory, "@poly+mem", "1.0.0.json"));
+      const turned = { ...manifest, dependencies: Object.fromEntries(Object.entries(manifest.dependencies).reverse()) };
+      const digestWith = (value) => polyrepo.digestOfFiles(new Map([["package.json", Buffer.from(JSON.stringify(value))]]));
+      check("the digest of a package does not depend on the order in which its manifest lists dependencies", JSON.stringify(turned) !== JSON.stringify(manifest) && digestWith(turned) === digestWith(manifest));
+    }
+    check("npm wrote the lockfile of app, which depends on a package of mem, from what was published", app.manager === "npm" && versionOf(app.lock, "@poly/mem") === "1.0.0" && versionOf(app.lock, "@poly/numeric") === "0.2.0");
+    const kinds = THREE.map((name) => `${name}:${polyrepo.memberNamed(name).manager}`).join(" ");
+    check("two package managers side by side: c and app use npm, mem uses pnpm", kinds === "c:npm mem:pnpm app:npm", kinds);
+
+    // Alone: with the member's own package manager and nothing of pgit.
+    const alone = join(work, "alone", "mem");
+    polyrepo.git(["clone", "--quiet", mem.origin, alone], work);
+    polyrepo.pnpm(["install", "--frozen-lockfile"], alone);
+    polyrepo.pnpm(["run", "build"], alone);
+    {
+      const { packed: packages, problems } = polyrepo.packagesOf(mem, alone);
+      const same = polyrepo.published(mem).every((pkg) => packages[pkg.name].digest === polyrepo.service.packages.get(pkg.name).digest);
+      check("mem, cloned by itself, installs with pnpm install --frozen-lockfile, builds with its own script, and gives the packages the build service made", same && problems.length === 0, problems.join("\n"));
+    }
+    {
+      const directory = join(work, "alone", "app");
+      polyrepo.git(["clone", "--quiet", app.origin, directory], work);
+      polyrepo.npm(["ci"], directory);
+      polyrepo.npm(["run", "build"], directory);
+      const { packed: packages, problems } = polyrepo.packagesOf(app, directory);
+      check("app, cloned by itself, installs with npm ci, with the packages of mem taken from the registry, and gives the package the build service made", packages["@poly/app"].digest === polyrepo.service.packages.get("@poly/app").digest && problems.length === 0, problems.join("\n"));
+    }
+
+    // Install: the tree pgit makes for mem, beside the tree pnpm made for it alone.
+    const first = await polyrepo.createWorkspace({ name: "pnpm-all-source", source: THREE, present: THREE });
+    const mine = listPnpmTree(join(first.root, "mem"), folders);
+    const theirs = listPnpmTree(alone, folders);
+    const placed = [...mine].filter(([, entry]) => entry.id);
+    const differentFiles = placed.filter(([key, entry]) => theirs.get(key)?.id !== entry.id || theirs.get(key)?.hash !== entry.hash).map(([key]) => key);
+    check(`mem: the ${placed.length} third-party packages lie where pnpm puts them, with the same files`, placed.length >= 5 && differentFiles.length === 0, differentFiles.join("\n"));
+    const links = [...mine].filter(([, entry]) => entry.link !== undefined);
+    const within = links.filter(([, entry]) => !entry.link.startsWith("/"));
+    const differentLinks = within.filter(([key, entry]) => theirs.get(key)?.link !== entry.link).map(([key, entry]) => `${key} -> ${entry.link} (pnpm: ${theirs.get(key)?.link})`);
+    check(`mem: the ${within.length} links that stay inside it are the links pnpm makes: beside each package, in each own package, and hoisted`, within.length >= 15 && differentLinks.length === 0, differentLinks.join("\n"));
+    const outward = links.filter(([, entry]) => entry.link.startsWith("/"));
+    const nameAt = (key) => key.slice(key.lastIndexOf("node_modules/") + "node_modules/".length);
+    const astray = outward.filter(([key, entry]) => entry.link !== realpathSync(polyrepo.placeOf(first, nameAt(key)))).map(([key, entry]) => `${key} -> ${entry.link}`);
+    check(`mem: the ${outward.length} links that leave it lead to the one place of @poly/c, where pnpm holds a copy from the registry`, outward.length >= 2 && astray.length === 0 && outward.every(([key]) => nameAt(key) === "@poly/c"), [...astray, ...outward.map(([key]) => key)].join("\n"));
+
+    // What pnpm holds in addition must be the internal package, and what only it needs.
+    const internal = new Set(polyrepo.members.flatMap((member) => member.packages.map((pkg) => pkg.name)));
+    const own = new Set(mem.packages.map((pkg) => pkg.name));
+    const withOurs = planPnpmTree(mem.lock, { internal, own, importers: folders, development: true });
+    const asPnpm = planPnpmTree(mem.lock, { internal: new Set(), own, importers: folders, development: true });
+    const extraFolders = asPnpm.place.filter((key) => !withOurs.place.includes(key)).map((key) => `node_modules/.pnpm/${folderNameOf(key)}/`);
+    const forExtra = (text) => extraFolders.some((folder) => text.startsWith(folder));
+    const more = [...theirs].filter(([key, entry]) => entry.commands === undefined && (!mine.has(key) || mine.get(key).link !== entry.link));
+    const unexplained = more.filter(([key, entry]) => !forExtra(key) && !forExtra(`${entry.link ?? ""}/`)).map(([key]) => key);
+    check(`mem: what pnpm holds in addition (${extraFolders.length} packages, ${more.length} places) is the internal package and what only it needs`, extraFolders.length >= 1 && unexplained.length === 0, unexplained.join("\n"));
+    const commandsAt = (tree, modules) => (tree.get(join(modules, ".bin"))?.commands ?? []).join(" ");
+    const commandPlaces = [...folders.map((folder) => join(folder, "node_modules")), "node_modules/.pnpm/node_modules"];
+    check("mem: each own package is offered the commands pnpm offers it, and the same commands are hoisted", commandPlaces.every((modules) => commandsAt(mine, modules) === commandsAt(theirs, modules)) && commandsAt(mine, "node_modules") === "esbuild tsc tsserver", commandPlaces.map((modules) => `${modules}: ${commandsAt(mine, modules)} / ${commandsAt(theirs, modules)}`).join("\n"));
+    const ranFor = polyrepo.installed.scriptsRun.filter((entry) => entry.directory === join(first.root, "mem")).map((entry) => `${entry.key}:${entry.event}`).join(" ");
+    const says = run(join(first.root, "mem", "node_modules", ".bin", "esbuild"), ["--version"]);
+    check("mem allows esbuild to run its install script, as pnpm asks a member to: pgit ran it, and the command works", ranFor === "esbuild@0.25.0:postinstall" && says === "0.25.0", `${ranFor} / ${says}`);
+    const compiler = "node_modules/.pnpm/typescript@6.0.3/node_modules/typescript/package.json";
+    const inTree = statSync(join(first.root, "mem", compiler));
+    const stored = statSync(join(polyrepo.storePathOf(mem.lock.packages["typescript@6.0.3"]), "package.json"));
+    check("the files of a package are kept once on the machine, whichever layout they are placed into", inTree.ino === stored.ino && inTree.nlink >= 2, `links ${inTree.nlink}`);
+    check("pgit wrote none of pnpm's own notes into the tree, and the workspace root holds nothing", !existsSync(join(first.root, "mem", "node_modules", ".modules.yaml")) && !existsSync(join(first.root, "node_modules")) && !existsSync(join(first.root, "package.json")));
+
+    // Mixes: every choice of the three held as source.
+    let reference;
+    for (let bits = 0; bits < 2 ** THREE.length; bits++) {
+      const source = THREE.filter((_, index) => bits & (1 << index));
+      const workspace = await polyrepo.createWorkspace({ name: `pnpm-mix-${source.join("-") || "none"}`, source, present: THREE });
+      const problems = [];
+      const mark = polyrepo.scriptsRun.length;
+      const fetched = await polyrepo.bringUpToDate(workspace, { fetch: true });
+      if ([...fetched.states.values()].some((state) => state.action !== "fetched")) problems.push(`not everything was fetched: ${actionsOf(fetched)}`);
+      if (polyrepo.scriptsRun.length !== mark) problems.push(`build scripts ran in a new workspace: ${scriptsSince(mark)}`);
+      for (const state of fetched.states.values()) {
+        if (state.fingerprint !== polyrepo.service.byMember.get(state.member).fingerprint) problems.push(`${state.member} has another fingerprint than the build service gave it`);
+      }
+      const afterFetch = runApp(workspace);
+      reference ??= afterFetch;
+      if (JSON.stringify([afterFetch.output, afterFetch.seen]) !== JSON.stringify([reference.output, reference.seen])) problems.push(`the program gives another result: ${JSON.stringify(afterFetch)}`);
+      for (const [short, file] of Object.entries(afterFetch.where)) {
+        const expected = realpathSync(join(polyrepo.placeOf(workspace, `@poly/${short}`), ".dist", "index.js"));
+        if (file !== expected) problems.push(`@poly/${short} was loaded from ${file}`);
+      }
+      if (!source.includes("mem")) {
+        // As a package, mem is laid out like its checkout, with what its packages run with.
+        const place = polyrepo.directoryOf(workspace, mem);
+        const tree = listPnpmTree(place, polyrepo.published(mem).map((pkg) => pkg.dir));
+        const ids = [...tree.values()].filter((entry) => entry.id).map((entry) => entry.id.slice(0, entry.id.lastIndexOf("@")));
+        if (!ids.includes("nanoid") || !ids.includes("p-limit")) problems.push(`mem as a package lacks what it runs with: ${ids.join(" ")}`);
+        if (ids.includes("typescript") || ids.includes("esbuild")) problems.push("mem as a package holds a tool it only builds with");
+        if (existsSync(join(place, "shared", "bench")) || existsSync(join(place, "core", "src"))) problems.push("mem as a package holds what is not published");
+      }
+      rmSync(join(workspace.root, ".polygit", "stamps"), { recursive: true, force: true });
+      const built = await polyrepo.bringUpToDate(workspace);
+      if (scriptsSince(mark) !== [...source].sort().join(" ")) problems.push(`build scripts run: ${scriptsSince(mark)}; expected: ${[...source].sort().join(" ")}`);
+      for (const state of built.states.values()) {
+        if (state.action !== "built") problems.push(`${state.member}: ${state.action} ${said(state)}`);
+        for (const [name, digest] of Object.entries(state.digests ?? {})) {
+          if (digest !== polyrepo.service.packages.get(name).digest) problems.push(`${name} built here differs from the package the service made`);
+        }
+      }
+      const afterBuild = runApp(workspace);
+      if (JSON.stringify([afterBuild.output, afterBuild.seen]) !== JSON.stringify([reference.output, reference.seen])) problems.push("the program gives another result after building here");
+      check(`source ${source.join(" ") || "none"}: everything is fetched and no script runs; built here, the packages are the service's; the program gives the same result`, problems.length === 0, problems.join("\n"));
+    }
+    console.log(`        the program printed: ${reference.output}`);
+    console.log(`        and saw: ${Object.entries(reference.seen).map(([edge, id]) => `${edge} = ${id.slice(id.lastIndexOf("@") + 1)}`).join(", ")}`);
+
+    // Need: which scripts run after which change.
+    const workspace = await polyrepo.createWorkspace({ name: "pnpm-need", source: THREE, present: THREE });
+    await polyrepo.bringUpToDate(workspace, { fetch: true });
+    const step = async (label, expectedScripts, expectedActions, change) => {
+      change?.();
+      const mark = polyrepo.scriptsRun.length;
+      const result = await polyrepo.bringUpToDate(workspace);
+      check(label, scriptsSince(mark) === expectedScripts && actionsOf(result) === expectedActions, `scripts run: ${scriptsSince(mark) || "none"}\n${actionsOf(result)}`);
+      return result;
+    };
+    await step("nothing changed: no script runs", "", "app:kept c:kept mem:kept");
+    const numeric = join(workspace.root, "mem", "shared", "numeric", "src", "index.ts");
+    const both = await step("one package of mem changes: mem is built as a whole by its own script, then app, which reads it", "app mem", "app:built c:kept mem:built", () => edit(numeric, (text) => text.replace("let total = 0;", "let total = 0; // counted from nothing")));
+    check("mem was built before app", both.log.map((entry) => entry.member).join(" ") === "mem app", both.log.map((entry) => entry.member).join(" "));
+    await step("a package of mem that is not published changes: the script of mem runs, its packages come out the same, and app is not built", "mem", "app:kept c:kept mem:built", () =>
+      appendFileSync(join(workspace.root, "mem", "shared", "bench", "run.mjs"), "// more\n"),
+    );
+    await step("c changes: mem, which uses pnpm, is built after it, and then app", "app c mem", "app:built c:built mem:built", () =>
+      edit(join(workspace.root, "c", "src", "index.ts"), (text) => text.replace("text.toUpperCase()", "text.toLocaleUpperCase()")),
+    );
+    const link = join(workspace.root, "mem", "core", "node_modules", "@poly", "c");
+    check("pnpm ran those scripts and left the tree as pgit made it: the link to @poly/c still leads to its one place", realpathSync(link) === realpathSync(polyrepo.placeOf(workspace, "@poly/c")) && !existsSync(join(workspace.root, "mem", "node_modules", ".modules.yaml")), realpathSync(link));
+    {
+      // The same script, run the way a developer runs it, without what pgit sets for it.
+      const plain = await polyrepo.createWorkspace({ name: "pnpm-plain", source: ["mem"], present: ["c", "mem"] });
+      await polyrepo.bringUpToDate(plain, { fetch: true });
+      const target = join(plain.root, "mem", "core", "node_modules", "@poly", "c");
+      const before = realpathSync(target);
+      let outcome;
+      try {
+        polyrepo.pnpm(["run", "build"], join(plain.root, "mem"));
+        outcome = realpathSync(target) === before ? "left the tree alone" : "installed the tree again first, and put a copy of @poly/c from the registry where the link was";
+      } catch (error) {
+        outcome = `refused: ${String(error.message).split("\n").find((line) => /ERR_|WARN|out of sync/.test(line)) ?? "see above"}`;
+      }
+      console.log(`        (run by hand in a tree that pgit made, without that setting, pnpm ${version} ${outcome})`);
+    }
+
+    // Undeclared: pnpm's layout gives a package only what it declares.
+    {
+      const change = (directory) => edit(join(directory, "shared", "text", "src", "index.ts"), (text) => `import { nanoid } from "nanoid";\nexport const id = nanoid();\n${text}`);
+      const strict = await polyrepo.createWorkspace({ name: "pnpm-undeclared", source: THREE, present: THREE });
+      await polyrepo.bringUpToDate(strict, { fetch: true });
+      change(join(strict.root, "mem"));
+      const here = (await polyrepo.bringUpToDate(strict)).states.get("mem");
+      check("@poly/text imports a package that only its neighbour @poly/mem declares: with pnpm's layout the build itself fails, in a workspace", here.action === "failed" && /nanoid/.test(here.output ?? ""), said(here));
+      const there = await polyrepo.buildOnService("mem", { ...polyrepo.variantOf("mem", change), label: "pnpm-undeclared", keep: false });
+      check("and on the build service, in the same way", there.failed && /nanoid/.test(there.output ?? ""), said(there));
+    }
+
+    // Settings of the member that pgit has to respect, or that act where pgit does not.
+    {
+      const variant = polyrepo.variantOf("mem", (directory) => edit(join(directory, "pnpm-workspace.yaml"), (text) => text.replace("esbuild: true", "esbuild: false")));
+      const denied = await polyrepo.createWorkspace({ name: "pnpm-no-script", source: ["mem"], present: ["c", "mem"], clone: { mem: variant } });
+      const ran = polyrepo.installed.scriptsRun.filter((entry) => entry.directory === join(denied.root, "mem")).length;
+      const reference = join(work, "alone", "mem-no-script");
+      polyrepo.git(["clone", "--quiet", variant.origin, reference], work);
+      polyrepo.pnpm(["install", "--frozen-lockfile"], reference);
+      const tool = "node_modules/.pnpm/esbuild@0.25.0/node_modules/esbuild";
+      const here = listPnpmTree(join(denied.root, "mem"), folders).get(tool);
+      const there = listPnpmTree(reference, folders).get(tool);
+      const allowed = listPnpmTree(join(first.root, "mem"), folders).get(tool);
+      check("mem says that esbuild may not run its install script: pgit does not run it, and the package is as pnpm leaves it", ran === 0 && here.hash === there.hash, `scripts run: ${ran}`);
+      console.log(`        (where it is allowed, the script ${allowed.hash === here.hash ? "leaves the package as it was fetched" : "changes a file of the package"})`);
+    }
+    {
+      const directory = join(polyrepo.temporary("cooldown"), "mem");
+      polyrepo.git(["clone", "--quiet", mem.origin, directory], work);
+      edit(join(directory, "pnpm-workspace.yaml"), (text) => text.replace(/minimumReleaseAgeExclude:\n\s+- "@poly\/\*"\n/, ""));
+      rmSync(join(directory, "pnpm-lock.yaml"));
+      let refused = "";
+      try {
+        polyrepo.pnpm(["install", "--lockfile-only", "--no-frozen-lockfile"], directory);
+      } catch (error) {
+        refused = String(error.message);
+      }
+      check("mem takes no version that is younger than seven days. Without its line that exempts our own packages, pnpm cannot write its lockfile: @poly/c was published a moment ago", /@poly\/c/.test(refused), refused || "pnpm wrote the lockfile");
+      const reason = refused.split("\n").find((line) => /ERR_PNPM/.test(line)) ?? "";
+      console.log(`        (pnpm said: ${short(reason.trim()).slice(0, 200)})`);
+    }
+
+    // Rules at a push.
+    const checkout = (memberName, change) => {
+      const directory = join(polyrepo.temporary("push"), memberName);
+      polyrepo.git(["clone", "--quiet", polyrepo.memberNamed(memberName).origin, directory], work);
+      change?.(directory);
+      return polyrepo.refusalsOf(memberName, directory);
+    };
+    for (const name of ["mem", "app"]) {
+      const refusals = await checkout(name);
+      check(`${name} as it is: nothing is refused at a push`, refusals.length === 0, refusals.join("\n"));
+    }
+    const declare = (directory) => editJson(join(directory, "shared", "text", "package.json"), (manifest) => (manifest.dependencies.nanoid = "5.0.8"));
+    const behind = await checkout("mem", declare);
+    check("a package of mem declares a new dependency and pnpm's lockfile is not brought up to date: refused", behind.length === 1 && /lockfile of mem is behind/.test(behind[0]), behind.join("\n"));
+    const proper = await checkout("mem", (directory) => {
+      declare(directory);
+      polyrepo.pnpm(["install", "--lockfile-only", "--no-frozen-lockfile"], directory);
+    });
+    check("the lockfile is brought up to date with pnpm itself: nothing is refused", proper.length === 0, proper.join("\n"));
+
+    console.log(`        (digests of the packages of mem, to compare between versions of pnpm: ${polyrepo.published(mem).map((pkg) => `${pkg.name} ${polyrepo.service.packages.get(pkg.name).digest.slice(0, 12)}`).join(", ")})`);
+  }
+
+  // -------------------------------------------------------------------------------------
+  if (wanted("browser")) {
+    part("Browser: an import map made from what is installed, tried in a real browser");
+    await addPnpmMembers();
+    const placesIn = (workspace, names) =>
+      Object.fromEntries(
+        polyrepo.members
+          .filter((member) => names.includes(member.name))
+          .flatMap((member) => polyrepo.published(member))
+          .map((pkg) => [pkg.name, polyrepo.placeOf(workspace, pkg.name)]),
+      );
+    const tries = [
+      { entry: "@poly/a", layout: "npm's layout", present: ORDER, node: runProgram, sources: [[], ORDER, ["a", "c"], ["b", "kit"]] },
+      { entry: "@poly/app", layout: "npm's and pnpm's layouts", present: THREE, node: runApp, sources: [[], THREE, ["mem"], ["c", "app"]] },
+    ];
+    let skipped;
+    let example;
+    for (const { entry, layout, present, node, sources } of tries) {
+      for (const source of sources) {
+        const workspace = await polyrepo.createWorkspace({ name: `browser-${present.length}-${source.join("-") || "none"}`, source, present });
+        await polyrepo.bringUpToDate(workspace, { fetch: true });
+        const realRoot = realpathSync(workspace.root);
+        const map = generateImportMap(workspace.root, placesIn(workspace, present));
+        if (entry === "@poly/app" && source.length === 1) example = map;
+        const walked = walkImports(workspace.root, map, entry);
+        const problems = [...walked.problems];
+        const expected = node(workspace);
+        const page = await reportFromBrowser(workspace.root, map, entry, polyrepo.temporary("browser-profile"));
+        if (page.skipped) skipped = page.skipped;
+        else if (page.error) problems.push(`the page failed: ${page.error}`);
+        else {
+          const fileOf = (url) => join(realRoot, decodeURIComponent(new URL(url).pathname));
+          const seen = Object.fromEntries(Object.entries(page.resolved).map(([edge, url]) => [edge, packageOfFile(fileOf(url)).id]));
+          for (const edge of Object.keys(expected.seen).filter((key) => !(key in page.resolved))) {
+            // What p-limit itself gets: asked of the map, from where the browser found p-limit.
+            const parent = edge.slice(0, edge.lastIndexOf(" > "));
+            const target = resolveThroughImportMap(map, "yocto-queue", new URL(page.resolved[parent]).pathname);
+            seen[edge] = target ? packageOfFile(join(realRoot, target)).id : "not in the map";
+          }
+          const where = Object.fromEntries(Object.entries(page.where).map(([name, url]) => [name, fileOf(url)]));
+          const output = page.output.replace(/\d+$/, "N");
+          if (output !== expected.output) problems.push(`the page printed ${output}; Node printed ${expected.output}`);
+          if (JSON.stringify(seen) !== JSON.stringify(expected.seen)) problems.push(`the page saw ${JSON.stringify(seen)}\nNode saw ${JSON.stringify(expected.seen)}`);
+          if (JSON.stringify(where) !== JSON.stringify(expected.where)) problems.push(`the page loaded ${JSON.stringify(where)}\nNode loaded ${JSON.stringify(expected.where)}`);
+          const files = page.requested.filter((line) => !line.endsWith("/favicon.ico") && !line.endsWith("/browser-test.html"));
+          const missing = files.filter((line) => line.startsWith("404"));
+          if (missing.length) problems.push(`not found: ${missing.join(", ")}`);
+          const twice = files.filter((line, index) => files.indexOf(line) !== index);
+          if (twice.length) problems.push(`asked for twice: ${twice.join(", ")}`);
+          const unforeseen = files.map((line) => line.slice(4)).filter((url) => !walked.modules.includes(url));
+          if (unforeseen.length) problems.push(`the page loaded what the map did not lead to: ${unforeseen.join(", ")}`);
+        }
+        check(
+          `${entry} in ${layout}, source ${source.join(" ") || "none"}: every import leads, through ${Object.keys(map.scopes).length} scopes, to the package Node finds; no address goes through a link; in the browser the program gives what it gives in Node`,
+          problems.length === 0,
+          problems.join("\n"),
+        );
+      }
+    }
+    if (skipped) console.log(`        (no browser was run: ${skipped}; the checks above are those made without one)`);
+    else {
+      console.log("        (each mix was loaded in a headless Chrome, from static files and the map alone)");
+      const pnpmScope = Object.keys(example.scopes).find((scope) => scope.includes("/.pnpm/p-limit@"));
+      console.log(`        (a scope in pnpm's layout: ${pnpmScope} ${JSON.stringify(example.scopes[pnpmScope])})`);
+    }
+  }
+
+  // -------------------------------------------------------------------------------------
+  if (wanted("editor")) {
+    part("Editor: what TypeScript's language server shows, with nothing made for it");
+    await addPnpmMembers();
+    const ALL = [...ORDER, "mem", "app"];
+    // One language server for the whole workspace, as an editor has: the one of a.
+    const editorFor = (workspace) => startEditor(join(workspace.root, "a", "node_modules", ".bin", "tsc"), ["--lsp", "--stdio"], workspace.root);
+    const within = (workspace, file) => (file ? relative(realpathSync(workspace.root), file) : "nowhere");
+    const sourceOf = (workspace, path) => join(workspace.root, path);
+    const OPENED = ["a/src/index.ts", "b/src/index.ts", "c/src/index.ts", "kit/e/src/index.ts", "mem/core/src/index.ts", "mem/shared/text/src/index.ts", "app/src/index.ts"];
+    const errorsOf = async (workspace, paths) => {
+      const editor = await editorFor(workspace);
+      const found = {};
+      for (const path of paths) {
+        editor.open(sourceOf(workspace, path));
+        found[path] = await editor.errorsIn(sourceOf(workspace, path));
+      }
+      await editor.close();
+      return found;
+    };
+    const listed = (found) => Object.entries(found).filter(([, errors]) => errors.length).map(([path, errors]) => `${path}: ${errors.join("; ")}`).join("\n");
+
+    // A workspace with every member as source, before and after its builds are fetched.
+    const all = await polyrepo.createWorkspace({ name: "editor-all", source: ALL });
+    const before = await errorsOf(all, ["a/src/index.ts", "app/src/index.ts"]);
+    check("with nothing fetched or built, the editor cannot see another member's package: it reads built declarations, and none are there", before["a/src/index.ts"].some((error) => error.startsWith("TS2307")) && before["app/src/index.ts"].some((error) => error.startsWith("TS2307")), listed(before) || "no errors");
+    const mark = polyrepo.scriptsRun.length;
+    await polyrepo.bringUpToDate(all, { fetch: true });
+    const after = await errorsOf(all, OPENED);
+    check(`once the builds are fetched, with no script run, none of ${OPENED.length} files in six members shows an error, across three compilers and two package managers`, listed(after) === "" && polyrepo.scriptsRun.length === mark, listed(after));
+    const untouched = ALL.filter((name) => polyrepo.git(["status", "--porcelain"], join(all.root, name)) !== "");
+    check("pgit made nothing for the editor: no tsconfig.json in the workspace root, and no file in a member that git does not ignore", untouched.length === 0 && !existsSync(join(all.root, "tsconfig.json")), untouched.join(" "));
+    {
+      const editor = await editorFor(all);
+      editor.open(sourceOf(all, "a/src/index.ts"));
+      editor.open(sourceOf(all, "app/src/index.ts"));
+      const intoB = within(all, await editor.definitionOf(sourceOf(all, "a/src/index.ts"), "b.greet", 2));
+      const intoMem = within(all, await editor.definitionOf(sourceOf(all, "app/src/index.ts"), 'remember("hello', 0));
+      await editor.close();
+      check("go to definition into @poly/mem leads to its source, because the build of mem writes declaration maps", intoMem === "mem/core/src/index.ts", intoMem);
+      check("into @poly/b it leads to the built declarations, because the build of b writes none: that is the member's choice", intoB === "b/.dist/index.d.ts", intoB);
+    }
+
+    // A workspace where some members are packages.
+    const mixed = await polyrepo.createWorkspace({ name: "editor-mixed", source: ["a", "c", "app"] });
+    await polyrepo.bringUpToDate(mixed, { fetch: true });
+    const mixedErrors = await errorsOf(mixed, ["a/src/index.ts", "c/src/index.ts", "app/src/index.ts"]);
+    check("with b, kit and mem held as packages, the files of a, c and app show no error either", listed(mixedErrors) === "", listed(mixedErrors));
+    {
+      const editor = await editorFor(mixed);
+      editor.open(sourceOf(mixed, "app/src/index.ts"));
+      const intoMem = within(mixed, await editor.definitionOf(sourceOf(mixed, "app/src/index.ts"), 'remember("hello', 0));
+      await editor.close();
+      const packed = execFileSync("tar", ["-tzf", polyrepo.service.packages.get("@poly/mem").tarball], { encoding: "utf8" });
+      check("go to definition into @poly/mem now leads to the declarations in its package: the package holds no declaration map and no source", intoMem === ".polygit/packages/mem/core/.dist/index.d.ts" && !/\.map|src\//.test(packed), `${intoMem}\n${packed}`);
+    }
+
+    // A change in c, which a reads through the declarations of b.
+    const a = sourceOf(mixed, "a/src/index.ts");
+    const c = sourceOf(mixed, "c/src/index.ts");
+    const changed = readFileSync(c, "utf8").replace("readonly text: string;", "readonly words: string;").replace("return { text:", "return { words:");
+    const noticed = (errors) => errors.some((error) => error.startsWith("TS2339"));
+    {
+      const editor = await editorFor(mixed);
+      editor.open(a);
+      editor.open(c);
+      editor.edit(c, changed); // typed, not saved
+      const whileTyping = noticed(await editor.errorsIn(a));
+      await editor.close();
+      writeFileSync(c, changed); // saved, not built
+      const whenSaved = noticed((await errorsOf(mixed, ["a/src/index.ts"]))["a/src/index.ts"]);
+      check("c renames a field that a reads: a shows nothing while it is typed, and nothing when it is saved", !whileTyping && !whenSaved, `while typed: ${whileTyping}, when saved: ${whenSaved}`);
+      const result = await polyrepo.bringUpToDate(mixed);
+      const whenBuilt = await errorsOf(mixed, ["a/src/index.ts"]);
+      check("once c is built, the editor shows the mistake in a", result.states.get("c").action === "built" && noticed(whenBuilt["a/src/index.ts"]), `${actionsOf(result)}\n${listed(whenBuilt)}`);
+    }
+  }
+
+  // -------------------------------------------------------------------------------------
+  // This part goes last: its pushes move the polyrepo on.
+  if (wanted("ci")) {
+    part("Tests and CI: each member's own test script, run for the members whose inputs changed");
+    await addPnpmMembers();
+    const ALL = [...ORDER, "mem", "app"];
+    const sorted = (names) => [...names].sort().join(" ");
+    const summary = (result) =>
+      `built: ${result.built.join(" ") || "none"}; tested: ${result.tested.join(" ") || "none"}; failed: ${result.failed.map((failure) => `${failure.member} (${failure.step})`).join(" ") || "none"}`;
+
+    // In a workspace: the member's own script, the way its package manager runs it.
+    const workspace = await polyrepo.createWorkspace({ name: "tests", source: ["kit", "mem"] });
+    await polyrepo.bringUpToDate(workspace, { fetch: true });
+    const ofKit = await polyrepo.testIn(workspace, "kit");
+    const ofMem = await polyrepo.testIn(workspace, "mem");
+    check("in a workspace a member is tested by its own test script: kit through npm's workspaces, mem through pnpm -r", ofKit.ok && /d: ok/.test(ofKit.output) && /e: ok/.test(ofKit.output) && ofMem.ok && /numeric: ok/.test(ofMem.output) && /mem: ok/.test(ofMem.output), `${ofKit.output}\n${ofMem.output}`);
+    const link = join(workspace.root, "mem", "core", "node_modules", "@poly", "c");
+    check("pnpm ran the tests of mem, pnpm inside pnpm, and left the tree as pgit made it", realpathSync(link) === realpathSync(polyrepo.placeOf(workspace, "@poly/c")) && !existsSync(join(workspace.root, "mem", "node_modules", ".modules.yaml")), realpathSync(link));
+
+    // CI: an ordinary requester of builds, which also runs the tests.
+    const first = await polyrepo.ci();
+    check("CI on the polycommit as it is: everything is built already, so no build runs; each of the six members is tested once, alone, against the packages of the others", first.built.length === 0 && sorted(first.tested) === sorted(ALL) && first.passed, summary(first));
+    const again = await polyrepo.ci();
+    check("CI again on the same polycommit: nothing is built and nothing is tested", again.built.length + again.tested.length === 0 && again.passed, summary(again));
+
+    polyrepo.push("c", polyrepo.variantOf("c", (directory) => appendFileSync(join(directory, "test.mjs"), "\n// one more line\n")));
+    const onlyTest = await polyrepo.ci();
+    check("a push changes a test of c: c is built and tested, its package comes out the same, and no other member is built or tested", sorted(onlyTest.built) === "c" && sorted(onlyTest.tested) === "c" && onlyTest.passed, summary(onlyTest));
+
+    polyrepo.push("kit", polyrepo.variantOf("kit", (directory) => edit(join(directory, "d", "src", "index.ts"), (text) => text.replace("let total = 0;", "let total = 0; // counted from nothing"))));
+    const inKit = await polyrepo.ci();
+    check("a push changes one package of kit: kit, and a, which reads it, are built and tested in that order; b reads another package of kit, which came out the same, and is left alone", inKit.built.join(" ") === "kit a" && inKit.tested.join(" ") === "kit a" && inKit.passed, summary(inKit));
+
+    const good = { origin: polyrepo.memberNamed("c").origin, commit: polyrepo.memberNamed("c").commit };
+    polyrepo.push("c", polyrepo.variantOf("c", (directory) => edit(join(directory, "src", "index.ts"), (text) => text.replace("text.toUpperCase()}!`", "text.toUpperCase()}!!`"))));
+    const broken = await polyrepo.ci();
+    const failures = broken.failed.map((failure) => `${failure.member}:${failure.step}`).join(" ");
+    check("a push changes how c shouts, and c passes its own tests. CI builds every member that reads c and runs its tests", sorted(broken.built) === "a app b c mem" && sorted(broken.tested) === "a app b c mem", summary(broken));
+    check("the test of mem fails: a member that the author of the push did not touch, and may not hold as source", failures === "mem:test" && /HELLO WORLD!!/.test(broken.failed[0]?.output ?? ""), `${failures}\n${broken.failed[0]?.output ?? ""}`);
+    check("so the polycommit is not tested, and the cold tip would stay where it was", !broken.passed);
+
+    polyrepo.push("c", good);
+    const takenBack = await polyrepo.ci();
+    check("the push is taken back: every member is at inputs that CI has built and tested before, so nothing is built, nothing is tested, and the polycommit passes", takenBack.built.length + takenBack.tested.length === 0 && takenBack.passed, summary(takenBack));
+    console.log(`        (test scripts run in this part: ${polyrepo.testsRun.length})`);
   }
 } finally {
   registryProcess.kill();

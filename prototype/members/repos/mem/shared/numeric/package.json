@@ -1,0 +1,22 @@
+{
+  "name": "@poly/numeric",
+  "version": "0.2.0",
+  "description": "Prototype package in a pnpm member, found through the pattern shared/*",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./.dist/index.d.ts",
+      "default": "./.dist/index.js"
+    }
+  },
+  "files": [
+    ".dist/**/*.js",
+    ".dist/**/*.d.ts"
+  ],
+  "dependencies": {
+    "p-limit": "4.0.0"
+  },
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

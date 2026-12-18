@@ -9,7 +9,7 @@
 // It prints the address it listens on.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
@@ -20,9 +20,11 @@ function packumentOf(name, address) {
   const folder = folderOf(name);
   if (!existsSync(folder)) return undefined;
   const versions = {};
+  const time = {}; // when each version was published, as every registry says it
   for (const file of readdirSync(folder).filter((entry) => entry.endsWith(".json"))) {
     const manifest = JSON.parse(readFileSync(join(folder, file), "utf8"));
     const tarball = readFileSync(join(folder, `${manifest.version}.tgz`));
+    time[manifest.version] = statSync(join(folder, `${manifest.version}.tgz`)).mtime.toISOString();
     versions[manifest.version] = {
       ...manifest,
       dist: {
@@ -33,7 +35,7 @@ function packumentOf(name, address) {
     };
   }
   const newest = Object.keys(versions).sort((first, second) => first.localeCompare(second, undefined, { numeric: true })).at(-1);
-  return newest ? { name, "dist-tags": { latest: newest }, versions } : undefined;
+  return newest ? { name, "dist-tags": { latest: newest }, versions, time } : undefined;
 }
 
 const server = createServer((request, response) => {

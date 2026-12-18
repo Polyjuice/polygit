@@ -18,7 +18,8 @@
     ".dist/**/*.d.ts"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node tools/write-banner.mjs"
+    "build": "tsc -p tsconfig.json && node tools/write-banner.mjs",
+    "test": "node test.mjs"
   },
   "dependencies": {
     "@poly/d": "^0.3.0",

@@ -1,0 +1,15 @@
+packages:
+  - "core"
+  - "shared/*"
+
+# Never take a version that was published less than seven days ago (in minutes).
+# It acts when the lockfile is written, not when it is installed from.
+minimumReleaseAge: 10080
+
+# Our own packages are wanted the moment they are published.
+minimumReleaseAgeExclude:
+  - "@poly/*"
+
+# pnpm runs the install script of a package only where this says so.
+allowBuilds:
+  esbuild: true

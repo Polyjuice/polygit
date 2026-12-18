@@ -1,0 +1,15 @@
+{
+  "name": "mem-workspace",
+  "version": "0.0.0",
+  "description": "The root of a member that uses pnpm. Its packages are listed in pnpm-workspace.yaml, with a pattern. The root holds their compiler and builds them all in one run. It is not published itself",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0",
+    "typescript": "6.0.3"
+  }
+}

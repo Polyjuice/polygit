@@ -1,0 +1,25 @@
+{
+  "name": "@poly/mem",
+  "version": "1.0.0",
+  "description": "Prototype package in a pnpm member. It depends on two packages of its own member, on a package of another member, and on a third-party package",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./.dist/index.d.ts",
+      "default": "./.dist/index.js"
+    }
+  },
+  "files": [
+    ".dist/**/*.js",
+    ".dist/**/*.d.ts"
+  ],
+  "dependencies": {
+    "@poly/c": "^1.0.0",
+    "@poly/numeric": "workspace:*",
+    "@poly/text": "workspace:^",
+    "nanoid": "5.0.8"
+  },
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

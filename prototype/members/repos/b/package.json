@@ -14,7 +14,8 @@
     ".dist/**/*.d.ts"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "test": "node test.mjs"
   },
   "dependencies": {
     "@poly/c": "^1.0.0",

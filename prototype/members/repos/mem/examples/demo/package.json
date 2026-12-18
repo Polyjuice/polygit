@@ -1,0 +1,5 @@
+{
+  "name": "@poly/numeric",
+  "version": "9.9.9",
+  "description": "An example, not a package: no pattern in pnpm-workspace.yaml lists this folder, although it is named like one"
+}
