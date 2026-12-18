@@ -19,7 +19,7 @@ in `channels.spec.md`.
 | **Build record** | The permanent note of one build: the fingerprint of its inputs, its digest, version and checksum. |
 | **Snapshot version** | An automatic prerelease version such as `3.5.0-dev.9f3a2c1`. Named from the digest. Lives in the build service's cache, never in the registry. |
 | **Stable version** | A plain semver version such as `3.5.0`. Created only by `pgit publish` or `pgit release`. The only kind in the registry. |
-| **Registry** | The polyrepo's own, private registry. It holds every stable version. |
+| **Registry** | The polyrepo's own, private registry: villaccio, run by our own cluster. It holds every stable version of our packages, and no third-party package. |
 | **Public registry** | The registry that people outside the polyrepo install from. It holds the stable versions of public packages. |
 | **Public package** | A package that people outside the polyrepo install. |
 | **Release line** | A branch of the meta-repository whose polycommits may be published and released, such as `main`. |
@@ -115,7 +115,9 @@ from it. Four things follow.
 ## Content identity
 
 The **digest** is a hash over the artifact's files, their paths and their bytes, with
-the `version` field of its `package.json` left out.
+the `version` field of its `package.json` left out. The order in which that file
+lists dependencies is left out too, because a package manager can write them in an
+order that changes from one packing to the next.
 
 The tarball checksum cannot do this job. The version is inside the tarball, so the
 checksum changes whenever the name changes and cannot say whether the content did.
@@ -327,6 +329,10 @@ Both take one package, or a folder.
   with, and pgit cannot see that.
 - **A new package is published before another member declares it.** Packages of
   one member can depend on each other at once.
+- **A member that waits before it takes new versions exempts our own packages.**
+  Many members take no third-party version that is younger than some days. Such a
+  member names our packages as exempt, or its package manager refuses a version of
+  ours that was just published.
 - **So the ranges are kept true by a check at publishing.** A member gets a stable
   version only if every internal dependency it declares is, in the same polycommit,
   at a stable version that satisfies the declared range. Otherwise an outside user
@@ -388,14 +394,24 @@ and a public version cannot be taken back. So the line alone sends nothing out.
 
 ### Names
 
+- **A private package has a scope,** such as `@flow/core`. A package manager sends
+  a scope to the registry that a member names for it, and every other name to the
+  public registry. So a member that is cloned alone never asks the public
+  registry for a private package.
+- **A package without a scope states that it is public.** burpanet keeps its name.
+  A push that gives a published package a name with neither a scope nor that
+  statement is refused.
+- **A member names our registry for the scopes it uses,** in its own `.npmrc`. A
+  push is refused where a member depends on a private package and does not.
+- **A public package can have a scope too.** Our registry holds every stable
+  version, the public ones among them, so it answers for a whole scope.
 - **The name of a public package has to be ours on the public registry.** Before a
   package goes there for the first time, the build service checks that the name is
   free or already belongs to the polyrepo's account. Otherwise it refuses.
-- **A package that is not public needs nothing there.** Its name is never looked up
-  outside, so it does not matter who holds that name on the public registry.
-- **The private registry answers for every internal name itself.** It never passes
-  one on to the public registry. pgit gives it the names.
-- **No package has to be renamed.** A name needs no scope.
+- **The private registry has no upstream.** It answers for the packages it holds,
+  and passes no name on to the public registry.
+- **Inside a workspace pgit looks no internal name up at all.** See
+  `workspace-root.spec.md`.
 
 ### What an install from outside gets
 
@@ -454,7 +470,7 @@ polyrepo it is a third-party package.
 - **A member declares a range for it, and the member's lockfile pins it,** like any
   third-party package. No path leads to its repository.
 - **It can lie in the private registry,** beside the internal packages. Its name is
-  not an internal name.
+  not an internal name, and has a scope like every private package.
 - **Where it asks for a package that the polyrepo holds, it gets the polyrepo's
   build.** A workspace has one copy of each internal package, whoever asks for it.
   The range it declares for that package chooses nothing inside a workspace.
@@ -544,5 +560,9 @@ has the same content as the snapshot it was created from, so it has the same map
 - **The releasing group approving a package's first public version.** A member's
   owners would depend on that group to bring out their own product.
 - **A scope on every internal name.** It would rename products that are already
-  known by their names. Never looking an internal name up outside gives the same
-  safety.
+  known by their names. A public package keeps its name, and only a private one
+  needs a scope.
+- **A private package without a scope.** No package would be renamed, and a
+  committed lockfile would still lead to our registry. But every install that
+  writes the lockfile, in a member cloned alone, asks the public registry for the
+  name and takes what a stranger has put there.

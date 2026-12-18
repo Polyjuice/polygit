@@ -29,8 +29,8 @@ polyrepo.
 - **pgit writes nothing into a member** but what the member's own install and build
   write there: installed packages and built files.
 - **A member names nothing outside itself except packages.** No path leads to
-  another repository, from a dependency or from a configuration. A member that
-  reaches outside does not work on its own either.
+  another repository, or to the folder above it, from a dependency or from a
+  configuration. A member that reaches outside does not work on its own either.
 - **Alone, a member takes the other members' packages from the registry,** at
   stable versions, by the ranges it declares. Every range it declares is met by a
   published version, so every committed state of a member installs alone.
@@ -43,6 +43,7 @@ polyrepo.
 | which of its folders are packages, in the list its own package manager reads | |
 | `"private": true` on a package that is not published | |
 | `"access": "public"` on a package that people outside install | |
+| a scope in the name of every package that is not public, and our registry for that scope | |
 | each package's dependencies, in its `package.json` | the order members build in, and which build at the same time |
 | the exact third-party versions it gets, in its lockfile | the third-party set of a polycommit |
 | its `build` script and its `test` script | when each is run |
@@ -96,6 +97,9 @@ else. The root of a member that only holds other packages is usually marked so.
   every internal package from the polycommit. A build that installed something
   would get around that.
 - **A build needs no network.**
+- **A package manager's own check of the tree is off for a script that pgit runs.**
+  pnpm can check, before it runs a script, that it made the installed tree itself,
+  and install again where it did not. pgit made the tree.
 - **A build writes only files that git ignores.** Anything else would change what
   the member is made of, and with it the fingerprint of the very build that wrote
   it. Such a build is refused.
@@ -194,7 +198,10 @@ The service builds one member at a time, alone. A build has:
 No other member is there. The build has no network and a clean environment.
 
 When the script has run, the service takes what it wrote as the member's built
-files, and packs each published package from them. See `versioning.spec.md`.
+files, and packs each published package from them, with the member's own package
+manager. Packing can change a manifest: pnpm writes a version where the source says
+`workspace:`. What is published is the manifest in the package. See
+`versioning.spec.md`.
 
 A build script is code from a member, and it runs on the one machine that holds
 all the source. Building each member alone is what keeps one member's build from

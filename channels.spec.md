@@ -42,6 +42,11 @@ For each branch, CI takes the newest hot tip it has not tested. It builds what i
 not built yet and runs the tests of every member whose build inputs changed since
 the cold tip. A member whose inputs did not change was tested there already.
 
+A member is tested alone, by its own `test` script, with its built files and against
+the packages of the members it reads. The result is kept under the fingerprint of the
+build it tested. Inputs that were tested once are not tested again, also when a later
+polycommit comes back to them, as after a revert.
+
 - **It passes.** CI records the polycommit as tested and moves the cold tip to it.
   Polycommits pushed in between are skipped. The cold tip jumps over them.
 - **It fails.** CI searches the polycommits between the cold tip and the failing one

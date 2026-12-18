@@ -256,8 +256,9 @@ Many members hold products that people outside the polyrepo install. Such a
   else ever leaves the polyrepo. A release sends out every public package that
   changed.
 - **It depends only on public packages,** or nobody outside could install it.
-- **Its name has to be ours on the public registry.** No other internal name is
-  ever looked up there, so no package needs a new name.
+- **Its name has to be ours on the public registry.** It can do without a scope. A
+  private package has one, which a member sends to our own registry, so no
+  private name is ever looked up outside.
 - **Someone outside installs by ranges.** The exact result is promised inside the
   polyrepo only.
 
@@ -304,22 +305,24 @@ same change that breaks compatibility, not before it.
     internal packages in. See `workspace-root.spec.md`.
   - It keeps each file once on disk and places it into every tree, so a further
     workspace, worktree set or preview costs almost nothing.
-- **Verdaccio**, self-hosted beside the build service, is the registry.
-  - A server is needed for the build service anyway.
+- **villaccio** is the registry. It is Verdaccio's registry as an Agent Village
+  extension, run by nodes of our own cluster and reached at a burpanet name.
+  - Private packages lie with no outside service, and there is no registry
+    machine to set up or look after.
   - The registry holds only stable versions, so it stays small.
-  - Its access rules go by package name and user group, and know nothing about
-    repositories.
-  - It keeps copies of the third-party packages it has served, so the recorded
-    ones stay installable.
-  - It answers for every internal name itself, and never passes one on to the
-    public registry.
+  - Who may read or publish a package is the village's answer, by package and by
+    caller. It knows nothing about repositories, and nothing is served to a
+    caller the village does not know.
+  - It has no upstream. It holds packages of ours only, takes nothing from the
+    public registry and passes no name on to it.
   - It also holds packages of ours from repositories outside the polyrepo. To the
     polyrepo those are third-party packages.
-- **The public npm registry** is where public packages also go. Only the build
-  service can publish there.
-- **burpanet** carries what pgit and the build service say to each other. The build
-  service is a burpanet host, and pgit sends it requests. It is what we use between
-  processes and machines everywhere else.
+- **The public npm registry** is where third-party packages come from, and where
+  public packages also go. Only the build service can publish there.
+- **burpanet** carries what pgit, the build service and the registry say to each
+  other. The build service and the registry are burpanet hosts, and pgit sends
+  them requests. It is what we use between processes and machines everywhere
+  else.
 - **git** names content. The fingerprint of a build uses the names git already has
   for a package's files.
 
@@ -457,7 +460,10 @@ to each other, never to the main checkout.
 - **A stable version of a public package is in both registries,** as the same file.
 - **A public package depends only on public packages.**
 - **A package goes public only after one of its owners has confirmed it by name.**
-- **An internal name is never looked up on the public registry.**
+- **A private package has a scope,** and a member sends that scope to our own
+  registry.
+- **A private name is never looked up on the public registry,** by pgit or by a
+  member that is cloned alone.
 - **A version number means one content, for good.** A number is never reused, and
   content that already has a stable version never gets another.
 - **A release contains only stable versions,** and creates the ones that are
@@ -531,8 +537,23 @@ to each other, never to the main checkout.
   members' lockfiles disagree it cannot follow both.
 - **A registry where reading a package follows access to its repository.** Withheld
   source depends on the two being separate.
+- **A registry at an outside service,** such as an Azure Artifacts feed. Our own
+  cluster holds the registry, so private packages need lie with nobody else.
+- **A registry server of its own,** such as Verdaccio run by itself. It is one more
+  machine to look after, with a port, a certificate, a configuration and a list
+  of users.
 
 ## Open questions
+
+- **Where third-party packages are kept for good.** The registry holds none, so a
+  version that is withdrawn from the public registry is gone.
+- **What `workspace:*` becomes in a published package.** pnpm writes the version
+  that the other package declares. Publishing gives numbers without a commit, so
+  the declared version can be behind the published one.
+- **What happens when a developer runs a member's own package manager in a
+  workspace.** It installs the member's tree again and puts copies from the
+  registry where the links to internal packages were. pnpm 12 does that by itself
+  before it runs a script.
 
 - **How a package with native code says which of its files are compiled per
   platform,** and whether the compiler for them is part of the recorded toolchain.

@@ -34,7 +34,11 @@ from its own lockfile, in the layout its own package manager makes.
   only some, in its own configuration gets exactly that. An optional package whose
   script fails is left out, as that package manager leaves it out.
 - **pgit knows the lockfile and the layout of every package manager its members
-  use.**
+  use.** Today those are npm and pnpm.
+- **What a lockfile leaves out is taken from where the package manager takes it.**
+  pnpm's lockfile gives a checksum and no address: the address follows from the
+  registry that the member names for the package. It does not say which packages
+  have an install script either: the package says so.
 
 ## Internal packages are linked in
 
@@ -97,6 +101,11 @@ Node looks for a package in every directory above the file that imports it. A
 package placed at the root could therefore be imported by every member below it,
 declared or not. With nothing there, an import that a member's own tree cannot
 answer fails.
+
+The root holds no configuration either. A file such as `tsconfig.base.json` beside
+the repositories, which a member extends as `../tsconfig.base.json`, works on the one
+machine that has it and nowhere else. Each member that used such a file takes its
+settings into its own configuration.
 
 ## What this gives
 
@@ -195,7 +204,8 @@ generated import map tells the browser where each bare import leads. It lies und
 - **Real paths only.** A file is reachable under one URL, so the browser loads one
   copy of it. A path through a link would be a second URL and a second copy.
 - **Read from what is installed,** after the install, so the map cannot disagree
-  with it.
+  with it. It starts at the internal packages and follows what each package
+  declares, because no one root holds everything.
 - **A package's `exports` are followed with the conditions a browser asks with,**
   so a package's browser build is chosen where it has one.
 - **The top level maps every internal package,** so a page can import any of them.
@@ -229,6 +239,9 @@ writes a lockfile. It installs what the lockfile says.
   into a repository that must also install on its own.
 - **A workspace root that holds packages.** Every member could then import them,
   declared or not, and the mistake would show only on the build service.
+- **A package for the compiler options that a few members took from a file in the
+  workspace root.** The members would stay in step. But each would depend on a new
+  member for eight lines, and a member is responsible for its own configuration.
 - **`paths` to another member in a `tsconfig.json`.** Committed in a member they
   are paths to another repository, and the member no longer works alone. Generated,
   they need a configuration that pgit writes into the member.
