@@ -154,8 +154,9 @@ from it. Four things follow.
 The **digest** is a hash over the artifact's files, their paths and their bytes, with
 the `version` field of its `package.json` left out. The order in which that file
 lists dependencies is left out too, because a package manager can write them in an
-order that changes from one packing to the next. So are the versions of the packages
-in its lockstep group, which are stamped like its own.
+order that changes from one packing to the next. So are the numbers at which it
+names packages of its lockstep group, which are stamped like its own. The package
+does not say which of its dependencies those are, so the build record does.
 
 The tarball checksum cannot do this job. The version is inside the tarball, so the
 checksum changes whenever the name changes and cannot say whether the content did.
@@ -187,7 +188,8 @@ version, writes the build record, and puts the artifact in the cache. Several
 requests for the same build wait for one build.
 
 **The build record** holds the inputs, the digest, the version and the tarball
-checksum. It is written once and kept for good. It is small.
+checksum, and for a package of a lockstep group the packages it names at the
+group's number. It is written once and kept for good. It is small.
 
 **One tarball per version.** The same content packed by two versions of a tool can
 differ in bytes, although its digest is the same. So when a build gives a digest
@@ -239,6 +241,10 @@ The first rule that applies decides.
 | 3 | Otherwise | a new snapshot: the declared version, `-dev.`, and a prefix of the digest |
 
 A build never creates a stable version and never puts anything in the registry.
+
+For a package of a lockstep group, rule 1 asks for the group's number: one stable
+version that names the content of every package of the group. See "Between the
+packages of one member".
 
 ### At publishing, deliberately
 
@@ -390,7 +396,8 @@ Both take one package, or a folder.
 ### Between the packages of one member
 
 pnpm lets a package name another package of its member without a version, as
-`workspace:`. A published package has a version there.
+`workspace:`. A published package has a version there. npm has no such form, and a
+member that uses npm says the same with an exact version.
 
 - **`workspace:*` means exactly this one, so the two packages are in one lockstep
   group.** In perfect-memory, `@perfect-memory/type` names
@@ -400,14 +407,46 @@ pnpm lets a package name another package of its member without a version, as
   packages. A member whose packages all name each other with `workspace:*` is
   published whole, at one number.
 - **The packages of a group declare one version.** A push is refused where two of
-  them differ.
+  them differ, and names each package with its number. `pgit version` with an
+  exact number writes that number into all of them.
+- **A group has a stable version when one number names the content of every
+  package of it.** Where none does, the whole group gets a new number. A package
+  of a group can so hold content that has a number already, and get another.
 - **pgit writes the number in.** When pnpm packs, it writes the version that the
-  other package declares. Publishing gives numbers without a commit, so the
-  declared number can be behind the one the group gets.
+  other package declares, and npm packs the number that the source has.
+  Publishing gives numbers without a commit, so the
+  declared number can be behind the one the group gets. Left as packed,
+  `@perfect-memory/type` 1.0.1 would name `@perfect-memory/numeric` 1.0.0.
+- **Nothing else in the package changes.** pgit writes the package's own number
+  and the group's into `package.json`. Every other byte stays as it was packed,
+  and where the declared number is the one given, nothing is written.
+- **`pgit version` raises every package of the group,** in their `package.json`
+  files. In a member that uses pnpm nothing else changes: pnpm's lockfile holds no
+  number of the member's own packages.
+- **A raise with nothing else changed publishes nothing.** The numbers are left
+  out of the digest, so the content of the group still has its stable version.
 - **`workspace:^` and `workspace:~` are ranges like any other.** They are published
   as pnpm writes them, as `^` or `~` of the version that the other package
   declares. The two packages keep their own numbers, and the check at publishing
   holds for the range.
+- **Such a range follows a raise at once.** When the named package is raised to
+  1.1.0, pnpm writes `^1.1.0`, which is new content for the package that names
+  it. Where the named package has not changed otherwise, it keeps its old number,
+  no published version meets the range, and publishing is refused until it
+  changes too. None of our repositories uses `workspace:^` or `workspace:~`.
+- **In a member that uses npm, an exact version means what `workspace:*` means.**
+  A published package that names another published package of its member at one
+  exact number is in one lockstep group with it. In agent-village-goodies,
+  `@agent-village/jira` names `@agent-village/jira-contracts` as `0.0.1`.
+- **A range there is a range like any other.** The packages of burpanet name each
+  other with `^1.2.12`, and keep their own numbers.
+- **The exact number is the one that the named package declares.** A push is
+  refused where it is another. npm takes the package from the member only where
+  the number fits, and otherwise asks the registry for it.
+- **In such a member `pgit version` also writes the new number where the packages
+  name each other,** and has the member's npm bring the lockfile up to date, in
+  the same commit. npm's lockfile holds the number of each of the member's own
+  packages. npm does this without asking the registry.
 - **Only published packages count.** A package marked `"private"` is in no group.
 
 ## Public packages
@@ -712,3 +751,9 @@ has the same content as the snapshot it was created from, so it has the same map
 - **A range where a package says `workspace:*`.** Each package would keep its own
   number, and fewer versions would be made. But the published package would say
   something else than its source, and admit versions it was never built with.
+- **No lockstep groups in a member that uses npm.** `workspace:*` would be the one
+  way to say it. But a package of such a member could name its per-platform
+  packages by a range only, and a range can pair it with a native file from an
+  older build.
+- **Moving a member to pnpm so that it can say `workspace:*`.** There would be one
+  way to say it. But a member's package manager is its own choice.

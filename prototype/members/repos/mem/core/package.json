@@ -1,7 +1,7 @@
 {
   "name": "@poly/mem",
   "version": "1.0.0",
-  "description": "Prototype package in a pnpm member. It depends on two packages of its own member, on a package of another member, and on a third-party package",
+  "description": "Prototype package in a pnpm member. It depends on two packages of its own member, on a package of another member, and on a third-party package. It names one neighbour with workspace:*, so the two are one lockstep group",
   "type": "module",
   "exports": {
     ".": {

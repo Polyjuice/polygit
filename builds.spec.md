@@ -237,7 +237,8 @@ files, and packs each published package from them, with the member's own package
 manager. Packing can change a manifest: pnpm writes a version where the source says
 `workspace:`. What is published is the manifest in the package, with the numbers
 that publishing gives: the package's own, and that of the packages in its lockstep
-group. See `versioning.spec.md`.
+group. Every other byte of the package stays as it was packed. See
+`versioning.spec.md`.
 
 A build script is code from a member, and it runs on a machine that holds all the
 source. Nothing confines it to the files it is given.
@@ -273,8 +274,8 @@ member keeps its compiled files in packages of their own, one for each platform.
   skips the others. Which package loads the files, and how, is the member's
   business. In perfect-memory `@perfect-memory/native` does it.
 - **Named with `workspace:*`, they are one lockstep group** with the package that
-  names them, and are published together at one version. See
-  `versioning.spec.md`.
+  names them, and are published together at one version. In a member that uses
+  npm an exact version says the same. See `versioning.spec.md`.
 - **Nothing is compiled when a package is installed.** No published package has an
   install script, or carries a `binding.gyp`, which a package manager takes for
   one. So no package carries native source, every compiled file has a digest, and

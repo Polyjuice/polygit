@@ -12,7 +12,8 @@ import {
   chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { specifiersIn } from "../typescript-and-import-maps/import-map.mjs";
 import {
   commandsOf, folderNameOf, foldersOf, hoistPlan, mayRunScripts, nameOf, packageKeyOf, planPnpmTree, readPnpmLock,
@@ -20,7 +21,10 @@ import {
 } from "./pnpm.mjs";
 
 /** Stands in for pgit's own version. The rules in this file are an input of every build. */
-const RULES = "prototype-3";
+const RULES = "prototype-4";
+
+/** The kinds of dependency a manifest holds. */
+const KINDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
 
 // Fixed identity and dates, and none of the user's git configuration.
 const GIT_ENV = {
@@ -261,7 +265,7 @@ export function createPolyrepo({ here, work, registry, publish, announce = () =>
   /** The members, in the order they were added. */
   const members = [];
   /** The build service: every build it has made. */
-  const service = { byFingerprint: new Map(), byMember: new Map(), packages: new Map(), tested: new Map() };
+  const service = { byFingerprint: new Map(), byMember: new Map(), packages: new Map(), tested: new Map(), stable: new Map() };
   /** Every `build` script that was run, for counting. */
   const scriptsRun = [];
   /** Every `test` script that was run. */
@@ -312,6 +316,35 @@ export function createPolyrepo({ here, work, registry, publish, announce = () =>
   const internalNames = () => new Set(everyPackage().map((pkg) => pkg.name));
   const ownNames = (member) => new Set(member.packages.map((pkg) => pkg.name));
   const published = (member) => member.packages.filter((pkg) => !pkg.private);
+
+  /**
+   * The packages of its own member that a package names with `workspace:*`. The published
+   * package names each of them at one exact number, and pgit writes that number in. Only
+   * a published package counts.
+   */
+  function pinnedBy(member, pkg) {
+    const names = new Set(published(member).map((other) => other.name));
+    const pinned = KINDS.flatMap((kind) => Object.entries(pkg.manifest[kind] ?? {}).filter(([name, range]) => range === "workspace:*" && names.has(name)));
+    return [...new Set(pinned.map(([name]) => name))].sort();
+  }
+
+  /**
+   * The lockstep groups of a member: its published packages that name each other with
+   * `workspace:*`, through any number of packages. A package that is not published is in
+   * no group and joins none.
+   *
+   * @returns  every group of two packages or more, as a sorted list of names
+   */
+  function groupsOf(member) {
+    const leader = new Map(published(member).map((pkg) => [pkg.name, pkg.name]));
+    const leaderOf = (name) => (leader.get(name) === name ? name : leaderOf(leader.get(name)));
+    for (const pkg of published(member)) for (const name of pinnedBy(member, pkg)) leader.set(leaderOf(pkg.name), leaderOf(name));
+    const groups = new Map();
+    for (const name of leader.keys()) groups.set(leaderOf(name), [...(groups.get(leaderOf(name)) ?? []), name]);
+    return [...groups.values()].filter((group) => group.length > 1).map((group) => group.sort()).sort();
+  }
+  /** The lockstep group of a package, or the package by itself. */
+  const groupOf = (member, name) => groupsOf(member).find((group) => group.includes(name)) ?? [name];
 
   /** The names a package depends on: to run, and with `forBuilding` also to build. */
   const namedBy = (pkg, forBuilding) =>
@@ -780,16 +813,21 @@ export function createPolyrepo({ here, work, registry, publish, announce = () =>
    * A hash over a package's files, with the version field left out, and with the order in
    * which its manifest lists dependencies left out too: pnpm 10 writes them in an order
    * that changes from one run to the next.
+   *
+   * @param pinned  the packages of its lockstep group that it names at one exact number.
+   *                That number is written in like its own version, and left out like it.
    */
-  function digestOfFiles(files) {
+  function digestOfFiles(files, pinned = []) {
     const hash = createHash("sha256");
     for (const [file, content] of files) {
       let bytes = content;
       if (file === "package.json") {
         const manifest = JSON.parse(bytes.toString("utf8"));
         delete manifest.version;
-        for (const kind of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
-          if (manifest[kind]) manifest[kind] = Object.fromEntries(Object.entries(manifest[kind]).sort(([one], [other]) => (one < other ? -1 : 1)));
+        for (const kind of KINDS) {
+          if (!manifest[kind]) continue;
+          for (const name of pinned) if (manifest[kind][name] !== undefined) manifest[kind][name] = "";
+          manifest[kind] = Object.fromEntries(Object.entries(manifest[kind]).sort(([one], [other]) => (one < other ? -1 : 1)));
         }
         bytes = Buffer.from(JSON.stringify(manifest));
       }
@@ -830,7 +868,7 @@ export function createPolyrepo({ here, work, registry, publish, announce = () =>
       else npm(["pack", "--ignore-scripts", "--pack-destination", destination], join(directory, pkg.dir));
       const tarball = join(destination, readdirSync(destination).find((entry) => entry.endsWith(".tgz")));
       const files = filesOf(tarball);
-      packed[pkg.name] = { tarball, digest: digestOfFiles(files), files: [...files.keys()] };
+      packed[pkg.name] = { tarball, digest: digestOfFiles(files, pinnedBy(member, pkg)), files: [...files.keys()] };
       problems.push(...undeclaredImports(files));
     }
     return { packed, problems };
@@ -891,7 +929,12 @@ export function createPolyrepo({ here, work, registry, publish, announce = () =>
       const kept = join(work, "service-packages", `${pkg.name.replace("/", "+")}-${fingerprint.slice(0, 12)}.tgz`);
       mkdirSync(dirname(kept), { recursive: true });
       cpSync(result.packed[pkg.name].tarball, kept);
-      record.packages[pkg.name] = { tarball: kept, digest: result.packed[pkg.name].digest, version: pkg.manifest.version, files: result.packed[pkg.name].files };
+      // Until it is published, a package carries the number it declares. The record says
+      // which packages are in its lockstep group: the package itself does not.
+      record.packages[pkg.name] = {
+        tarball: kept, packed: kept, digest: result.packed[pkg.name].digest, files: result.packed[pkg.name].files,
+        version: pkg.manifest.version, declared: pkg.manifest.version, group: groupOf(member, pkg.name), pinned: pinnedBy(member, pkg),
+      };
     }
     if (keep) {
       service.byFingerprint.set(fingerprint, record);
@@ -1015,16 +1058,163 @@ export function createPolyrepo({ here, work, registry, publish, announce = () =>
     return { member };
   }
 
+  // -------------------------------------------------------------------------------------
+  // Stable versions: which number a content gets, and what is written into the package
+  // -------------------------------------------------------------------------------------
+
+  /** The manifest inside a packed package. It is what is published: packing can have changed it. */
+  const manifestIn = (tarball) => JSON.parse(execFileSync("tar", ["-xzOf", tarball, "package/package.json"], { encoding: "utf8" }));
+  const newestOf = (versions) => [...versions].sort((one, other) => one.localeCompare(other, undefined, { numeric: true })).at(-1);
+
+  /**
+   * Write a number into a packed package: as its own version, and as the version of each
+   * package of its lockstep group that it names. The member's package manager wrote the
+   * numbers that the source declares, and publishing gives numbers without a commit, so
+   * those can be behind. Every other byte of the archive stays as it was packed.
+   *
+   * @returns  the package with the number in it; the same file where nothing had to be written
+   */
+  function stamped(tarball, number, pinned) {
+    const archive = gunzipSync(readFileSync(tarball));
+    const textAt = (header, from, length) => header.subarray(from, from + length).toString("latin1").replace(/\0[^]*$/, "");
+    const parts = [];
+    let wrote = false;
+    let typeBefore;
+    let at = 0;
+    while (at + 512 <= archive.length) {
+      const header = archive.subarray(at, at + 512);
+      if (header.every((byte) => byte === 0)) break; // the end of the archive
+      const size = parseInt(textAt(header, 124, 12).trim(), 8) || 0;
+      const length = 512 + Math.ceil(size / 512) * 512;
+      const path = [textAt(header, 345, 155), textAt(header, 0, 100)].filter(Boolean).join("/");
+      if (path === "package/package.json" && !wrote) {
+        if (typeBefore === 0x78) throw new Error(`${tarball}: this prototype does not write into a file that has an extended header`);
+        const before = archive.subarray(at + 512, at + 512 + size).toString("utf8");
+        const manifest = JSON.parse(before);
+        const named = KINDS.flatMap((kind) => pinned.filter((name) => manifest[kind]?.[name] !== undefined).map((name) => [kind, name]));
+        if (manifest.version === number && named.every(([kind, name]) => manifest[kind][name] === number)) return tarball;
+        manifest.version = number;
+        for (const [kind, name] of named) manifest[kind][name] = number;
+        const indent = /^\{\r?\n([ \t]+)"/.exec(before)?.[1] ?? 2;
+        const body = Buffer.from(`${JSON.stringify(manifest, null, indent)}${before.endsWith("\n") ? "\n" : ""}`);
+        const head = Buffer.from(header);
+        head.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124, 12, "latin1");
+        head.fill(" ", 148, 156); // the checksum of a header counts its own field as spaces
+        head.write(`${head.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0")}\0 `, 148, 8, "latin1");
+        parts.push(head, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+        wrote = true;
+      } else parts.push(archive.subarray(at, at + length));
+      typeBefore = header[156];
+      at += length;
+    }
+    if (!wrote) throw new Error(`${tarball} holds no package/package.json`);
+    parts.push(archive.subarray(at));
+    const file = join(temporary("stamped"), basename(tarball));
+    writeFileSync(file, gzipSync(Buffer.concat(parts)));
+    return file;
+  }
+
+  /** The declared number where no package of the unit has it yet, and otherwise the next free patch number on its line. */
+  function numberFor(declared, unit) {
+    const taken = unit.flatMap((name) => [...(service.stable.get(name)?.keys() ?? [])]);
+    if (!taken.includes(declared)) return declared;
+    const line = declared.slice(0, declared.lastIndexOf(".") + 1);
+    return `${line}${Math.max(...taken.filter((version) => version.startsWith(line)).map((version) => Number(version.slice(line.length)))) + 1}`;
+  }
+
+  /**
+   * `pgit publish` for a member, as the service last built it: every package whose content
+   * has no stable version gets one, in the registry.
+   *
+   * A package by itself keeps the number that names its content. A lockstep group is
+   * published as a unit: one number has to name the content of every package of it. Where
+   * none does, every package of the group is published at one new number, the unchanged
+   * ones too, and each names the others at that number.
+   *
+   * @returns  what was published, what kept its number, and why nothing was published
+   */
+  function publishMember(memberName) {
+    const member = memberNamed(memberName);
+    const record = service.byMember.get(memberName);
+    const groups = groupsOf(member);
+    const units = [...groups, ...published(member).map((pkg) => [pkg.name]).filter(([name]) => !groups.flat().includes(name))];
+    const stableOf = (name) => service.stable.get(name) ?? new Map();
+
+    const plan = new Map(); // package -> the number it gets or keeps
+    const refused = [];
+    for (const unit of units) {
+      const naming = [...stableOf(unit[0]).keys()].filter((version) => unit.every((name) => stableOf(name).get(version)?.digest === record.packages[name].digest));
+      const declared = [...new Set(unit.map((name) => record.packages[name].declared))];
+      if (!naming.length && declared.length > 1) {
+        refused.push(`${unit.join(" and ")} are one lockstep group and declare ${declared.join(" and ")}`);
+        continue;
+      }
+      const number = naming.length ? newestOf(naming) : numberFor(declared[0], unit);
+      for (const name of unit) plan.set(name, { number, fresh: !naming.length, unit });
+    }
+
+    // The check at publishing: the range a package is published with, for another internal
+    // package, is met by the number that package has in this polycommit. A package of its
+    // own group it names at the group's number, which is written in below.
+    const numberOf = (name) => plan.get(name)?.number ?? service.packages.get(name)?.version;
+    for (const [name, { fresh }] of plan) {
+      if (!fresh) continue;
+      const manifest = manifestIn(record.packages[name].packed);
+      for (const [dependency, range] of Object.entries({ ...manifest.dependencies, ...manifest.optionalDependencies, ...manifest.peerDependencies })) {
+        if (!byName(dependency) || record.packages[name].pinned.includes(dependency)) continue;
+        if (!satisfies(numberOf(dependency) ?? "", range)) refused.push(`${name} asks for ${dependency} ${range}, and ${dependency} is at ${numberOf(dependency)} in this polycommit`);
+      }
+    }
+    if (refused.length) return { published: [], kept: [], refused };
+
+    const out = { published: [], kept: [], refused };
+    for (const [name, { number, fresh, unit }] of plan) {
+      const entry = record.packages[name];
+      if (fresh) {
+        const written = stamped(entry.packed, number, entry.pinned);
+        const tarball = join(work, "service-packages", "stable", `${name.replace("/", "+")}-${number}.tgz`);
+        mkdirSync(dirname(tarball), { recursive: true });
+        cpSync(written, tarball);
+        publish(manifestIn(tarball), tarball);
+        service.stable.set(name, new Map([...stableOf(name), [number, { digest: entry.digest, tarball }]]));
+        out.published.push({ name, version: number, unit });
+      } else out.kept.push({ name, version: number });
+      // From now on the package of this build is the stable one, as the registry holds it.
+      record.packages[name] = { ...entry, version: number, tarball: stableOf(name).get(number).tarball };
+      service.packages.set(name, record.packages[name]);
+    }
+    return out;
+  }
+
   /** Build a member on the service and give each of its packages its stable version in the registry. */
   async function buildAndPublish(memberName) {
     const record = await buildOnService(memberName);
     if (record.failed) throw new Error(`${memberName} does not build: ${record.output}\n${record.problems.join("\n")}`);
-    // The manifest inside the package is what is published: packing can have changed it.
-    for (const pkg of published(memberNamed(memberName))) {
-      const { tarball } = record.packages[pkg.name];
-      publish(JSON.parse(execFileSync("tar", ["-xzOf", tarball, "package/package.json"], { encoding: "utf8" })), tarball);
-    }
+    const { refused } = publishMember(memberName);
+    if (refused.length) throw new Error(`${memberName} is not published:\n${refused.join("\n")}`);
     return record;
+  }
+
+  /**
+   * `pgit version`, in a checkout: raise the number a package declares. A package of a
+   * lockstep group is raised with its group, whichever of them is named.
+   *
+   * @param how  `minor`, `major`, or an exact number
+   * @returns    the packages that were raised, and the number they now declare
+   */
+  function raiseVersion(memberName, directory, packageName, how) {
+    const member = readMember(memberName, directory);
+    const names = groupOf(member, packageName);
+    const packages = names.map((name) => member.packages.find((pkg) => pkg.name === name));
+    const declared = [...new Set(packages.map((pkg) => pkg.manifest.version))];
+    let number = how;
+    if (how === "minor" || how === "major") {
+      if (declared.length > 1) throw new Error(`${names.join(" and ")} are one lockstep group and declare ${declared.join(" and ")}: there is no one number to raise from`);
+      const [major, minor] = declared[0].split(".").map(Number);
+      number = how === "major" ? `${major + 1}.0.0` : `${major}.${minor + 1}.0`;
+    }
+    for (const pkg of packages) writeJson(join(directory, pkg.dir, "package.json"), { ...pkg.manifest, version: number });
+    return { names, number };
   }
 
   /** A commit that differs from the recorded one, in a repository of its own. */
@@ -1057,6 +1247,14 @@ export function createPolyrepo({ here, work, registry, publish, announce = () =>
     const view = [...others, member];
     const reads = (name) => view.flatMap((entry) => entry.packages).find((pkg) => pkg.name === name);
     if (inCircle(member, others)) problems.push(`${memberName} is in a circle with another member: neither could be built first`);
+
+    // The packages of a lockstep group declare one version.
+    for (const group of groupsOf(member)) {
+      const declared = group.map((name) => [name, member.packages.find((pkg) => pkg.name === name).manifest.version]);
+      if (new Set(declared.map(([, version]) => version)).size > 1) {
+        problems.push(`${group.join(", ")} name each other with workspace:* and are one lockstep group, and they declare more than one version: ${declared.map((pair) => pair.join(" ")).join(", ")}`);
+      }
+    }
 
     // Every range for another member's package is met by a version that is published.
     const own = ownNames(member);
@@ -1207,6 +1405,7 @@ export function createPolyrepo({ here, work, registry, publish, announce = () =>
     testIn, testOnService, push, ci,
     git, npm, pnpm, pnpmVersion: () => pnpm(["--version"], work), temporary, readMember, byName, memberNamed, published, readsOf, membersReadBy, inCircle,
     createOrigin, buildAndPublish, variantOf, refusalsOf,
+    groupsOf, pinnedBy, publishMember, raiseVersion, manifestIn, filesOf,
     createWorkspace, installSource, treeProblemOf, scriptProblemOf, restore, placeOf, directoryOf,
     treeOfCheckout, fingerprintOf, builtFilesOf, packagesOf, digestOfFiles, buildAndPack, buildOnService,
     bringUpToDate,

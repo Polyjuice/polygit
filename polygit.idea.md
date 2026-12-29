@@ -275,7 +275,8 @@ that changes the output does.
 
 Packages that truly are one thing share a version as a **lockstep group**, and are
 published together. The packages of one member say so by naming each other with
-`workspace:*`. The default is independent.
+`workspace:*`, or in a member that uses npm with an exact version. The default is
+independent.
 
 Many members hold products that people outside the polyrepo install. Such a
 **public package** says so in its `package.json`.

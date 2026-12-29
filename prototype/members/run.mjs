@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { findPackage, resolveThroughImportMap } from "../typescript-and-import-maps/import-map.mjs";
 import { startEditor } from "../editor/lsp.mjs";
 import { generateImportMap, reportFromBrowser, walkImports } from "./browser.mjs";
-import { createPolyrepo, hashOf, listFiles, planTree, readJson, resolveIn, run } from "./engine.mjs";
+import { createPolyrepo, hashOf, listFiles, planTree, readJson, resolveIn, run, satisfies } from "./engine.mjs";
 import { folderNameOf, planPnpmTree } from "./pnpm.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -548,7 +548,7 @@ try {
     const publishedNames = polyrepo.published(mem).map((pkg) => pkg.name).sort().join(" ");
     check("the build service built mem alone, in a tree that pgit laid out as pnpm does, and published three packages; the private one is not published", publishedNames === "@poly/mem @poly/numeric @poly/text" && polyrepo.service.packages.has("@poly/mem") && !polyrepo.service.packages.has("@poly/bench"), publishedNames);
     const packed = readJson(join(registryDirectory, "@poly+mem", "1.0.0.json")).dependencies;
-    check("where the source says workspace:, the published package says a version", packed["@poly/numeric"] === "0.2.0" && packed["@poly/text"] === "^0.1.0" && mem.packages.find((pkg) => pkg.name === "@poly/mem").manifest.dependencies["@poly/numeric"] === "workspace:*", JSON.stringify(packed));
+    check("where the source says workspace:, the published package says a version", packed["@poly/numeric"] === "1.0.0" && packed["@poly/text"] === "^0.1.0" && mem.packages.find((pkg) => pkg.name === "@poly/mem").manifest.dependencies["@poly/numeric"] === "workspace:*", JSON.stringify(packed));
     {
       // pnpm 10 lists the dependencies of a packed package in an order that changes from run to run.
       const manifest = readJson(join(registryDirectory, "@poly+mem", "1.0.0.json"));
@@ -556,7 +556,7 @@ try {
       const digestWith = (value) => polyrepo.digestOfFiles(new Map([["package.json", Buffer.from(JSON.stringify(value))]]));
       check("the digest of a package does not depend on the order in which its manifest lists dependencies", JSON.stringify(turned) !== JSON.stringify(manifest) && digestWith(turned) === digestWith(manifest));
     }
-    check("npm wrote the lockfile of app, which depends on a package of mem, from what was published", app.manager === "npm" && versionOf(app.lock, "@poly/mem") === "1.0.0" && versionOf(app.lock, "@poly/numeric") === "0.2.0");
+    check("npm wrote the lockfile of app, which depends on a package of mem, from what was published", app.manager === "npm" && versionOf(app.lock, "@poly/mem") === "1.0.0" && versionOf(app.lock, "@poly/numeric") === "1.0.0");
     const kinds = THREE.map((name) => `${name}:${polyrepo.memberNamed(name).manager}`).join(" ");
     check("two package managers side by side: c and app use npm, mem uses pnpm", kinds === "c:npm mem:pnpm app:npm", kinds);
 
@@ -1054,6 +1054,217 @@ try {
     const takenBack = await polyrepo.ci();
     check("the push is taken back: every member is at inputs that CI has built and tested before, so nothing is built, nothing is tested, and the polycommit passes", takenBack.built.length + takenBack.tested.length === 0 && takenBack.passed, summary(takenBack));
     console.log(`        (test scripts run in this part: ${polyrepo.testsRun.length})`);
+  }
+
+  // -------------------------------------------------------------------------------------
+  // This part pushes to mem and publishes it several times, so it comes after the parts
+  // that take mem as it first was.
+  if (wanted("lockstep")) {
+    const version = polyrepo.pnpmVersion();
+    part(`Lockstep: packages of one member that name each other with workspace:* share one number (pnpm ${version})`);
+    await addPnpmMembers();
+    const GROUP = ["@poly/mem", "@poly/numeric"];
+    const OF_MEM = [...GROUP, "@poly/text"];
+    const memNow = () => polyrepo.memberNamed("mem");
+    const sourceOf = (name, member = memNow()) => member.packages.find((pkg) => pkg.name === name).manifest;
+    const entryOf = (name) => polyrepo.service.packages.get(name);
+    const stable = (name, number) => polyrepo.service.stable.get(name).get(number);
+    const folderOf = (name) => join(registryDirectory, name.replace("/", "+"));
+    const inRegistry = (name) => readdirSync(folderOf(name)).filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -5)).sort().join(" ");
+    const publishedManifest = (name, number) => readJson(join(folderOf(name), `${number}.json`));
+    const listed = (entries) => entries.map((entry) => `${entry.name} ${entry.version}`).sort().join(", ") || "nothing";
+    const said = (result) => `published: ${listed(result.published)}\nkept: ${listed(result.kept)}\nrefused: ${result.refused.join("; ") || "nothing"}`;
+    const cloneOfMem = () => {
+      const directory = join(polyrepo.temporary("push"), "mem");
+      polyrepo.git(["clone", "--quiet", memNow().origin, directory], work);
+      return directory;
+    };
+    /** A push to mem, a build of it on the service, and then `pgit publish` for it. */
+    const pushAndPublish = async (change, label) => {
+      polyrepo.push("mem", polyrepo.variantOf("mem", change));
+      const record = await polyrepo.buildOnService("mem", { label });
+      if (record.failed) throw new Error(`mem does not build:\n${record.output}\n${(record.problems ?? []).join("\n")}`);
+      return polyrepo.publishMember("mem");
+    };
+
+    // Which packages are a group.
+    const groups = polyrepo.groupsOf(memNow());
+    check("mem holds one lockstep group, of two packages: @poly/mem names @poly/numeric with workspace:*", groups.length === 1 && groups[0].join(" ") === GROUP.join(" ") && sourceOf("@poly/mem").dependencies["@poly/numeric"] === "workspace:*", JSON.stringify(groups));
+    check(
+      "@poly/text is in no group and keeps a number of its own: @poly/mem names it with workspace:^, and it names @poly/numeric with workspace:^",
+      sourceOf("@poly/mem").dependencies["@poly/text"] === "workspace:^" && sourceOf("@poly/text").dependencies["@poly/numeric"] === "workspace:^" && !groups.flat().includes("@poly/text") && sourceOf("@poly/text").version === "0.1.0",
+    );
+    check(
+      "@poly/bench names @poly/numeric with workspace:* and is not published: it is in no group, and declares another version",
+      sourceOf("@poly/bench").dependencies["@poly/numeric"] === "workspace:*" && sourceOf("@poly/bench").private === true && !groups.flat().includes("@poly/bench") && sourceOf("@poly/bench").version !== sourceOf("@poly/numeric").version,
+    );
+    const asItIs = await polyrepo.refusalsOf("mem", cloneOfMem());
+    check("the two packages of the group declare one version, 1.0.0: nothing is refused at a push", GROUP.every((name) => sourceOf(name).version === "1.0.0") && asItIs.length === 0, asItIs.join("\n"));
+
+    // What is refused at a push.
+    {
+      const directory = cloneOfMem();
+      editJson(join(directory, "shared", "numeric", "package.json"), (manifest) => (manifest.version = "0.2.0"));
+      const refusals = await polyrepo.refusalsOf("mem", directory);
+      check("@poly/numeric declares 0.2.0 while @poly/mem declares 1.0.0: the push is refused, and names both", refusals.length === 1 && /one lockstep group/.test(refusals[0]) && /@poly\/mem 1\.0\.0, @poly\/numeric 0\.2\.0/.test(refusals[0]), refusals.join("\n"));
+    }
+    {
+      const directory = cloneOfMem();
+      editJson(join(directory, "shared", "text", "package.json"), (manifest) => (manifest.dependencies["@poly/numeric"] = "workspace:*"));
+      polyrepo.pnpm(["install", "--lockfile-only", "--no-frozen-lockfile"], directory);
+      const joined = polyrepo.groupsOf(polyrepo.readMember("mem", directory));
+      const refusals = await polyrepo.refusalsOf("mem", directory);
+      check(
+        "@poly/text starts to name @poly/numeric with workspace:*. It is in the group now, together with @poly/mem, which it does not name. The three declare two versions: refused",
+        joined.length === 1 && joined[0].join(" ") === OF_MEM.join(" ") && refusals.length === 1 && /@poly\/text 0\.1\.0/.test(refusals[0]),
+        `${JSON.stringify(joined)}\n${refusals.join("\n")}`,
+      );
+      let noLine = "";
+      try {
+        polyrepo.raiseVersion("mem", directory, "@poly/text", "minor");
+      } catch (error) {
+        noLine = String(error.message);
+      }
+      check("asked to raise that group by minor, pgit version does nothing: the group has no one number to raise from", /no one number to raise from/.test(noLine) && polyrepo.git(["diff", "--name-only"], directory).split("\n").every((file) => !file.endsWith("core/package.json")), noLine);
+      const raised = polyrepo.raiseVersion("mem", directory, "@poly/text", "1.0.0");
+      const after = await polyrepo.refusalsOf("mem", directory);
+      const declared = OF_MEM.map((name) => sourceOf(name, polyrepo.readMember("mem", directory)).version).join(" ");
+      check("given @poly/text and the exact number 1.0.0, pgit version writes that number into every package of the group, and nothing is refused", raised.names.join(" ") === OF_MEM.join(" ") && declared === "1.0.0 1.0.0 1.0.0" && after.length === 0, `${declared}\n${after.join("\n")}`);
+    }
+
+    // The first publish, made when mem came in.
+    check(
+      "the first publish gave the group the number it declares. @poly/mem 1.0.0 names @poly/numeric 1.0.0, as pnpm packed it, and pgit changed no byte of either package",
+      GROUP.every((name) => inRegistry(name) === "1.0.0" && entryOf(name).version === "1.0.0" && readFileSync(entryOf(name).tarball).equals(readFileSync(entryOf(name).packed))) && publishedManifest("@poly/mem", "1.0.0").dependencies["@poly/numeric"] === "1.0.0",
+      OF_MEM.map((name) => `${name}: ${inRegistry(name)}`).join("\n"),
+    );
+
+    // A change in one package of the group.
+    const one = await pushAndPublish((directory) => edit(join(directory, "shared", "numeric", "src", "index.ts"), (text) => text.replace("let total = 0;", "let total = 0; // counted from nothing")), "lockstep-1");
+    check(
+      "a push changes @poly/numeric and nothing else. No number names the content of the group now, and 1.0.0 is taken: both packages are published at 1.0.1. @poly/text is not in the group and is not published",
+      listed(one.published) === "@poly/mem 1.0.1, @poly/numeric 1.0.1" && listed(one.kept) === "@poly/text 0.1.0" && GROUP.every((name) => inRegistry(name) === "1.0.0 1.0.1") && inRegistry("@poly/text") === "0.1.0",
+      said(one),
+    );
+    check(
+      "@poly/mem has the content it had at 1.0.0, and a new number all the same. Its file is another one, with another checksum",
+      stable("@poly/mem", "1.0.0").digest === stable("@poly/mem", "1.0.1").digest && stable("@poly/numeric", "1.0.0").digest !== stable("@poly/numeric", "1.0.1").digest && !readFileSync(stable("@poly/mem", "1.0.0").tarball).equals(readFileSync(stable("@poly/mem", "1.0.1").tarball)),
+    );
+    const packedMem = polyrepo.manifestIn(entryOf("@poly/mem").packed);
+    const stampedMem = publishedManifest("@poly/mem", "1.0.1");
+    check(
+      "pnpm packed @poly/mem as 1.0.0, naming @poly/numeric 1.0.0: the number the source declares, which is behind now. The published package is 1.0.1 and names @poly/numeric 1.0.1, because pgit wrote the number in. The range for @poly/text is as pnpm wrote it",
+      packedMem.version === "1.0.0" && packedMem.dependencies["@poly/numeric"] === "1.0.0" && stampedMem.version === "1.0.1" && stampedMem.dependencies["@poly/numeric"] === "1.0.1" && packedMem.dependencies["@poly/text"] === "^0.1.0" && stampedMem.dependencies["@poly/text"] === "^0.1.0",
+      `packed: ${JSON.stringify(packedMem.dependencies)}\npublished: ${JSON.stringify(stampedMem.dependencies)}`,
+    );
+    {
+      const changed = GROUP.flatMap((name) => {
+        const before = polyrepo.filesOf(entryOf(name).packed);
+        const after = polyrepo.filesOf(entryOf(name).tarball);
+        return [...new Set([...before.keys(), ...after.keys()])].filter((file) => !before.has(file) || !after.has(file) || !before.get(file).equals(after.get(file))).map((file) => `${name}: ${file}`);
+      });
+      const expected = { ...packedMem, version: "1.0.1", dependencies: { ...packedMem.dependencies, "@poly/numeric": "1.0.1" } };
+      check(
+        "in both packages every file but package.json is byte for byte what pnpm packed, and in package.json nothing but those numbers differs",
+        changed.join(", ") === "@poly/mem: package.json, @poly/numeric: package.json" && JSON.stringify(expected) === JSON.stringify(polyrepo.manifestIn(entryOf("@poly/mem").tarball)),
+        changed.join("\n"),
+      );
+      const digestOf = (tarball, pinned) => polyrepo.digestOfFiles(polyrepo.filesOf(tarball), pinned);
+      const { tarball, packed, pinned, digest } = entryOf("@poly/mem");
+      check(
+        "the digest leaves the numbers of the group out, like the package's own number: the published package has the digest of the packed one. With those numbers counted in, the two would differ",
+        pinned.join(" ") === "@poly/numeric" && digestOf(tarball, pinned) === digest && digestOf(packed, pinned) === digest && digestOf(tarball, []) !== digestOf(packed, []),
+      );
+    }
+    const again = polyrepo.publishMember("mem");
+    check("publishing again publishes nothing: one number names the content of both packages", again.published.length === 0 && listed(again.kept) === "@poly/mem 1.0.1, @poly/numeric 1.0.1, @poly/text 0.1.0", said(again));
+
+    // Installed from the registry, by a member that is cloned alone.
+    {
+      const directory = join(work, "alone", "app-lockstep");
+      polyrepo.git(["clone", "--quiet", polyrepo.memberNamed("app").origin, directory], work);
+      polyrepo.npm(["update", "@poly/mem", "--package-lock-only", "--ignore-scripts"], directory);
+      const lock = readJson(join(directory, "package-lock.json"));
+      polyrepo.npm(["ci"], directory);
+      polyrepo.npm(["run", "build"], directory);
+      const says = polyrepo.npm(["test"], directory);
+      const got = OF_MEM.map((name) => `${name} ${versionOf(lock, name)}`).join(", ");
+      const copies = Object.keys(lock.packages).filter((key) => key.endsWith("node_modules/@poly/numeric"));
+      check(
+        "app, cloned alone, has npm bring @poly/mem up to date. It gets @poly/mem 1.0.1 and with it @poly/numeric 1.0.1, once: the two that were built together. npm ci takes the published files by their checksums, and app passes its test. As pnpm packed it, @poly/mem 1.0.1 would have brought @poly/numeric 1.0.0",
+        got === "@poly/mem 1.0.1, @poly/numeric 1.0.1, @poly/text 0.1.0" && copies.length === 1 && /app: ok/.test(says),
+        `${got}\n${copies.join(" ")}\n${says}`,
+      );
+    }
+
+    // In a workspace.
+    {
+      const built = await polyrepo.buildOnService("app", { label: "lockstep-app" });
+      if (built.failed) throw new Error(`app does not build against the new packages of mem:\n${built.output}`);
+      const workspace = await polyrepo.createWorkspace({ name: "lockstep-packaged", source: ["app"], present: THREE });
+      await polyrepo.bringUpToDate(workspace, { fetch: true });
+      const place = polyrepo.directoryOf(workspace, memNow());
+      const there = (folder) => readJson(join(place, folder, "package.json"));
+      const says = runApp(workspace).output;
+      check(
+        "a workspace that holds mem as a package is given the published packages: @poly/mem 1.0.1, which names @poly/numeric 1.0.1, and @poly/text 0.1.0. The program of app runs on them",
+        there("core").version === "1.0.1" && there("core").dependencies["@poly/numeric"] === "1.0.1" && there("shared/numeric").version === "1.0.1" && there("shared/text").version === "0.1.0" && /letters 42/.test(says),
+        `${there("core").version} ${there("shared/numeric").version} ${there("shared/text").version}\n${says}`,
+      );
+      const source = await polyrepo.createWorkspace({ name: "lockstep-source", source: ["mem"], present: ["c", "mem"] });
+      const here = (await polyrepo.bringUpToDate(source)).states.get("mem");
+      const declares = readJson(join(source.root, "mem", "core", "package.json")).version;
+      check(
+        "a workspace that holds mem as source builds it with its own script. The source says 1.0.0 there, and the digests of the three packages are those of the published ones",
+        here.action === "built" && declares === "1.0.0" && OF_MEM.every((name) => here.digests[name] === entryOf(name).digest),
+        `${here.action}\n${(here.problems ?? []).join("\n")}`,
+      );
+    }
+
+    // A package that the group names by a range.
+    const two = await pushAndPublish((directory) => edit(join(directory, "shared", "text", "src", "index.ts"), (text) => text.replace("export async function count", "/** Counts the letters of some words. */\nexport async function count")), "lockstep-2");
+    check(
+      "a push changes @poly/text, which the group names with workspace:^. @poly/text alone is published, at 0.1.1. The group keeps 1.0.1, and the range ^0.1.0 that @poly/mem was published with admits the new number",
+      listed(two.published) === "@poly/text 0.1.1" && listed(two.kept) === "@poly/mem 1.0.1, @poly/numeric 1.0.1" && satisfies("0.1.1", stampedMem.dependencies["@poly/text"]) && publishedManifest("@poly/text", "0.1.1").dependencies["@poly/numeric"] === "^1.0.0",
+      said(two),
+    );
+
+    // pgit version.
+    let raised;
+    const raise = (directory) => (raised = polyrepo.raiseVersion("mem", directory, "@poly/numeric", "minor"));
+    {
+      const directory = cloneOfMem();
+      raise(directory);
+      const files = polyrepo.git(["diff", "--name-only"], directory).split("\n").sort().join(" ");
+      const refusals = await polyrepo.refusalsOf("mem", directory);
+      check(
+        "pgit version, given @poly/numeric and minor, raises @poly/mem with it: both declare 1.1.0, and @poly/text is left at 0.1.0. Two package.json files change and nothing else. pnpm's lockfile holds no number of the member's own packages, so nothing is refused at a push",
+        raised.names.join(" ") === GROUP.join(" ") && raised.number === "1.1.0" && files === "core/package.json shared/numeric/package.json" && sourceOf("@poly/text", polyrepo.readMember("mem", directory)).version === "0.1.0" && refusals.length === 0,
+        `${files}\n${refusals.join("\n")}`,
+      );
+    }
+    const before = Object.fromEntries(OF_MEM.map((name) => [name, entryOf(name).digest]));
+    const alone = await pushAndPublish(raise, "lockstep-3");
+    const packedRaised = polyrepo.manifestIn(entryOf("@poly/mem").packed);
+    check(
+      "the raise is pushed with nothing else. pnpm now packs @poly/mem as 1.1.0, naming @poly/numeric 1.1.0, and the digests of both packages are what they were. Their content has a number, 1.0.1, so by the rules nothing is published for the group",
+      packedRaised.version === "1.1.0" && packedRaised.dependencies["@poly/numeric"] === "1.1.0" && GROUP.every((name) => entryOf(name).digest === before[name] && inRegistry(name) === "1.0.0 1.0.1"),
+      said(alone),
+    );
+    const packedText = polyrepo.manifestIn(entryOf("@poly/text").packed);
+    check(
+      "but pnpm now writes ^1.1.0 into @poly/text, from the number that @poly/numeric declares. That is new content for @poly/text, no published @poly/numeric meets the range, and publishing is refused. The rule for a raise and workspace:^ do not fit together here",
+      packedText.dependencies["@poly/numeric"] === "^1.1.0" && entryOf("@poly/text").digest !== before["@poly/text"] && alone.published.length === 0 && alone.refused.length === 1 && /@poly\/text asks for @poly\/numeric \^1\.1\.0, and @poly\/numeric is at 1\.0\.1/.test(alone.refused[0]) && inRegistry("@poly/text") === "0.1.0 0.1.1",
+      said(alone),
+    );
+    const further = await pushAndPublish((directory) => appendFileSync(join(directory, "shared", "numeric", "src", "index.ts"), "\nexport const mean = async (values: readonly number[]): Promise<number> => (await sum(values)) / values.length;\n"), "lockstep-4");
+    check(
+      "a further push adds an export to @poly/numeric. The group gets the number it declares, 1.1.0, both packages at once and with nothing to write in. @poly/text is published at 0.1.2, with a range that @poly/numeric 1.1.0 meets. app asks for @poly/mem ^1.0.0, which admits 1.1.0",
+      listed(further.published) === "@poly/mem 1.1.0, @poly/numeric 1.1.0, @poly/text 0.1.2" && publishedManifest("@poly/mem", "1.1.0").dependencies["@poly/numeric"] === "1.1.0" && GROUP.every((name) => readFileSync(entryOf(name).tarball).equals(readFileSync(entryOf(name).packed))) &&
+        publishedManifest("@poly/text", "0.1.2").dependencies["@poly/numeric"] === "^1.1.0" && satisfies("1.1.0", polyrepo.memberNamed("app").packages[0].manifest.dependencies["@poly/mem"]),
+      said(further),
+    );
+    console.log(`        (in the registry at the end: ${OF_MEM.map((name) => `${name} ${inRegistry(name)}`).join("; ")})`);
   }
 
   // -------------------------------------------------------------------------------------

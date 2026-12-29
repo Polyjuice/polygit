@@ -12,8 +12,9 @@ situations.
 Four members use npm. The later parts add one that uses pnpm, and an npm member
 that depends on it. What the stand-in has to know about pnpm is in `pnpm.mjs`. Four
 parts try the same workspaces in a browser, in an editor, with a package manager run
-by hand, and under CI. The last part brings three members whose packages have no
-scope, and sends every name they ask for to a registry that passes names on.
+by hand, and under CI. One part publishes the pnpm member several times, to try
+packages that share one version. The last part brings three members whose packages
+have no scope, and sends every name they ask for to a registry that passes names on.
 
 ## Run it
 
@@ -29,9 +30,8 @@ another), and makes its checks without a browser where it does not. It writes on
 its work directory (a folder under the system's temporary directory, or `--work
 <dir>`). A run takes about two minutes once the packages are fetched.
 
-All 187 checks pass with Node 24.18.1, npm 11.21.3, git 2.51.0 and Chrome 159,
-under pnpm 10.33.3. Under pnpm 12.29.0 the part `names` passes by itself, and the
-172 checks of the other parts passed before that part was added.
+All 210 checks pass with Node 24.18.1, npm 11.21.3, git 2.51.0 and Chrome 159,
+under pnpm 10.33.3 and under pnpm 12.29.0.
 
 ## What it sets up
 
@@ -132,7 +132,9 @@ The part `pnpm` adds two members.
 
 - `mem` uses pnpm, and is shaped like our own pnpm repositories.
   - Its packages are listed in `pnpm-workspace.yaml`, one of them by a pattern.
-  - They depend on each other with `workspace:*` and `workspace:^`.
+  - `@poly/mem` names `@poly/numeric` with `workspace:*`. The two are one lockstep
+    group and declare one version.
+  - `@poly/text` is named with `workspace:^`, and keeps a number of its own.
   - Its root holds the compiler and builds all of them in one run, with `tsc -b`.
   - One package is private. One folder that no pattern names holds a `package.json`.
   - It depends on `@poly/c`, a package of a member that uses npm.
@@ -226,10 +228,6 @@ repositories.
 
 ### What the pnpm part does not cover
 
-- **Lockstep groups.** The design now puts packages that name each other with
-  `workspace:*` in one group, with one declared version and one published number.
-  The stand-in publishes every package at the version it declares. Its `@poly/mem`
-  (1.0.0) names `@poly/numeric` (0.2.0) this way, which a push would now refuse.
 - **A dependency on another repository by path.** Three of the four real pnpm
   repositories have such `link:` dependencies.
 - **A package with a peer dependency that is an internal package of another
@@ -321,8 +319,8 @@ workspace, as in the repository alone. The workspace holds `mem` and `app` as so
 
 ## Tests and CI
 
-The part `ci` gives every member a `test` script and a test. It goes last, because
-its pushes move the polyrepo on.
+The part `ci` gives every member a `test` script and a test. It comes after the
+parts above, because its pushes move the polyrepo on.
 
 - **In a workspace a member is tested by its own script,** the way its package
   manager runs it: `kit` through npm's workspaces, `mem` through `pnpm -r`, which
@@ -339,6 +337,124 @@ its pushes move the polyrepo on.
   push did not touch `mem`.
 - **Taking that push back costs nothing.** Every member is then at inputs that CI
   has built and tested before.
+
+## Lockstep groups
+
+The part `lockstep` tries what `versioning.spec.md` says under "Between the packages
+of one member". It uses `mem`.
+
+- `@poly/mem` names `@poly/numeric` with `workspace:*`: one group, at 1.0.0.
+- `@poly/text` is named with `workspace:^`, and names `@poly/numeric` the same way.
+  It is in no group, and declares 0.1.0.
+- `@poly/bench` names `@poly/numeric` with `workspace:*` and is private. It is in no
+  group.
+
+For this part the stand-in got `pgit publish` for a member and `pgit version`. A
+number is now given by the rules of `versioning.spec.md`: the declared one where it
+is free, and otherwise the next free patch number.
+
+### What it checks
+
+1. **Which packages are a group** is read from the manifests alone. A group is
+   everything that is joined, through any number of packages: once `@poly/text`
+   names `@poly/numeric` with `workspace:*`, it is in one group with `@poly/mem`,
+   which it does not name.
+2. **A push is refused where a group declares two versions.** The refusal names
+   every package of the group with its number. A private package declares what it
+   likes.
+3. **`pgit version` raises a group together,** whichever of its packages is named.
+   - Only the `package.json` files change. pnpm's lockfile holds no number of the
+     member's own packages, so nothing is refused at a push.
+   - An exact number is written into every package of the group. That is the way
+     out for a group that declares two versions.
+   - `minor` does nothing for such a group: it has no one number to raise from.
+4. **A change in one package publishes the whole group at one number.**
+   `@poly/numeric` changes, 1.0.0 is taken, and both packages are published at
+   1.0.1. `@poly/mem` has the content it had at 1.0.0. `@poly/text` is not
+   published.
+5. **pgit writes the number in.** pnpm packed `@poly/mem` as 1.0.0 naming
+   `@poly/numeric` 1.0.0, which is what the source declares. The published package
+   is 1.0.1 and names `@poly/numeric` 1.0.1.
+   - Every other file is byte for byte what pnpm packed, and in `package.json`
+     nothing but those numbers differs.
+   - Where the declared number is the one that is given, no byte is changed.
+6. **The digest leaves the numbers of the group out.** The published package has the
+   digest of the packed one. A workspace that holds `mem` as source builds the same
+   three digests, although its source says 1.0.0.
+7. **Installed from the registry, the pair comes together.** `app`, cloned alone,
+   has npm bring `@poly/mem` up to date. It gets 1.0.1 and with it `@poly/numeric`
+   1.0.1, once, by the checksums of the published files, and passes its test.
+8. **A workspace that holds `mem` as a package is given the published packages.**
+9. **A package named with `workspace:^` keeps its own number.** A change in
+   `@poly/text` publishes it alone, at 0.1.1. The group keeps 1.0.1, and the range
+   `^0.1.0` it was published with admits the new number.
+10. **Publishing again publishes nothing.**
+
+### What it found
+
+- **Without the number written in, the published group is wrong.** pnpm writes the
+  number that the source declares, and publishing gives numbers without a commit.
+  As pnpm packed it, `@poly/mem` 1.0.1 names `@poly/numeric` 1.0.0: content it was
+  not built with.
+- **The digest of a package cannot be worked out from the package alone any more.**
+  One has to know which of its dependencies are in its group, and the package does
+  not say so. The stand-in keeps that in the build record.
+- **Whether a group has changed is asked of the group, not of each package.** After
+  1.0.1, the content of `@poly/mem` has two numbers. The stand-in asks whether one
+  number names the content of every package of the group. Where one does, the group
+  is at that number. Where none does, the group gets a new one.
+- **A raise with nothing else changed publishes nothing for the group.** pnpm then
+  packs 1.1.0 naming 1.1.0, and both digests are what they were. The content has a
+  number already.
+- **`workspace:^` and a raise do not fit together.** After that raise pnpm writes
+  `^1.1.0` into `@poly/text`, at once, from the number `@poly/numeric` declares.
+  That is new content for `@poly/text`. No published `@poly/numeric` meets the
+  range, because the group keeps 1.0.1, and publishing is refused. A further change
+  in the group, which then gets 1.1.0, ends it.
+- **Our own repositories use `workspace:*` only.** Not one `workspace:^` or
+  `workspace:~` is in the four pnpm repositories, so the point above does not meet
+  them today.
+
+Counted in our repositories on 2026-12-18, without network:
+
+- **perfect-memory:** 66 published packages. 65 are one group, through 249
+  `workspace:*` dependencies. 52 of them declare 1.0.0 and 13 declare 0.0.1, so a
+  push is refused as it stands. `pgit version`, given one of them and `1.0.0`,
+  writes one number into all 65.
+- **perfect-memory-research:** 79 published packages, 78 in one group. They declare
+  four versions. One is `@duckdb/node-bindings` at 1.5.5-r.4, a number that follows
+  DuckDB's own. It is in the group because it names the two per-platform packages
+  with `workspace:*`, and in a group it cannot keep that number.
+- **burpanet** uses npm, which has no `workspace:*`. A member that uses npm says
+  lockstep with an exact version. Four of burpanet's packages declare 1.2.12 and
+  name each other with `^1.2.12`, a range, so they are no group.
+- **agent-village-goodies** holds the one exact version that the count found
+  between two published packages of an npm repository: `@agent-village/jira` names
+  `@agent-village/jira-contracts` as `0.0.1`. Both declare 0.0.1, and they are a
+  group.
+
+### What this part does not cover
+
+- **The snapshot of a group.** A snapshot is named from the digest of its package,
+  so the packages of a group would get different names, and yet each names the
+  others at one number. Here a build carries the declared number until it is
+  published.
+- **A build-time dependency with `workspace:*`.** The stand-in counts every kind of
+  dependency for a group. No fixture has such a build-time dependency. In
+  perfect-memory the groups are the same with them and without.
+- **`workspace:~`, an exact `workspace:1.2.3`, and an alias.**
+- **A group that holds per-platform packages,** as perfect-memory's does.
+- **A package that leaves a group or joins one** after numbers are taken.
+- **`pgit release`, the public registry, and the rule that only a tested polycommit
+  is published.**
+- **A lockstep group in a member that uses npm,** which says it with an exact
+  version. It was tried by hand only, with npm 11.21.3 and a registry address that
+  reaches nothing.
+  - Where the exact number is the one the named package declares, npm takes the
+    package from the member.
+  - After both numbers and the pin are raised, `npm install --package-lock-only`
+    brings the lockfile up to date without asking the registry.
+  - Where the pin is another number, npm asks the registry for the package.
 
 ## Names, and a registry that answers every name
 
