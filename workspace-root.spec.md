@@ -6,6 +6,9 @@ each member of a workspace is installed, where the internal packages come in, an
 what an editor and a browser are given. How the members are then built is in
 `builds.spec.md`.
 
+All of this is polypack's part. pgit knows none of it, except that a member can be
+held as a package.
+
 A member is one repository. It holds one package or several. What is installed is
 always a package, and a member is installed and built as a whole.
 
@@ -20,7 +23,7 @@ from its own lockfile, in the layout its own package manager makes.
 - **Trees are separate.** Nothing in one member's tree depends on what another
   member's lockfile says. Two members can hold different versions of a package, and
   can give the same version of it different dependencies.
-- **pgit makes the tree itself.** It reads the lockfile and places the files. It
+- **polypack makes the tree itself.** It reads the lockfile and places the files. It
   does not run the member's package manager for this. See "Rejected".
 - **A package can reach what its member's tree holds,** as it can alone. That
   includes what the member's root declares, and with a flat layout also what
@@ -35,7 +38,7 @@ from its own lockfile, in the layout its own package manager makes.
   script fails is left out, as that package manager leaves it out.
 - **No install script of the member's own packages runs.** What such a script
   made is the work of the member's `build` script. See `builds.spec.md`.
-- **pgit knows the lockfile and the layout of every package manager its members
+- **polypack knows the lockfile and the layout of every package manager its members
   use.** Today those are npm and pnpm. A member states which one it uses, and the
   exact version. See `builds.spec.md`.
 - **What a lockfile leaves out is taken from where the package manager takes it.**
@@ -51,11 +54,11 @@ from its own lockfile, in the layout its own package manager makes.
 
 - **Each internal package has one place in a workspace.** For a member held as
   source it is the package's folder in the checkout. For a packaged member it is
-  where pgit unpacked the package.
+  where polypack unpacked the package.
 - **Every package of a member is linked into the member's own tree,** as its
   package manager links it, whether or not another of its packages depends on it.
 - **Every tree links to that place.** For each internal package that a member's
-  packages declare, pgit puts a link into the member's tree. Every dependent in the
+  packages declare, polypack puts a link into the member's tree. Every dependent in the
   workspace so uses the same copy.
 - **A third-party package that asks for an internal package gets the same link.**
   A package of ours from a repository outside the polyrepo is the usual case. See
@@ -126,7 +129,7 @@ settings into its own configuration.
 - **Third-party packages are the same in every mix.** Which members are held as
   source changes no member's tree, only where its internal links lead.
 - **Nothing committed in a member names a path outside it.** A package's own
-  `package.json` names packages and ranges. Only pgit knows where anything lies,
+  `package.json` names packages and ranges. Only polypack knows where anything lies,
   and it writes that into no file of a member.
 
 It does not make a package declare what it imports. Inside a member that is as
@@ -136,7 +139,7 @@ packed is what catches an import the package does not declare. See
 
 ## Files are kept once
 
-pgit keeps every file of a third-party package once on a machine, and places it
+polypack keeps every file of a third-party package once on a machine, and places it
 into each tree without copying it. A further workspace, a worktree set or a preview
 therefore costs little disk and little time.
 
@@ -145,7 +148,7 @@ files, so each tree gets a copy of its own.
 
 ## Internal names never go through a registry
 
-Nothing in a workspace looks an internal name up. pgit fetches the package of each
+Nothing in a workspace looks an internal name up. polypack fetches the package of each
 packaged member itself, from the registry for a stable version and from the build
 service for a snapshot, and verifies its checksum.
 
@@ -156,13 +159,13 @@ from the public registry.
 
 ## When a tree is made again
 
-A member's tree is decided by content, like a build. pgit makes it again when the
+A member's tree is decided by content, like a build. polypack makes it again when the
 member's lockfile has changed, or the internal packages it declares, or where one
 of those lies. No timestamp decides.
 
-pgit also makes the tree again when a link of its own to an internal package no
+polypack also makes the tree again when a link of its own to an internal package no
 longer leads to that package's place. That is what a member's package manager
-leaves behind when it is run by hand. pgit checks those links each time it brings
+leaves behind when it is run by hand. polypack checks those links each time it brings
 the workspace up to date.
 
 ## Checked after every install
@@ -177,7 +180,7 @@ A difference is an error and not a warning.
 
 ## What the editor is given
 
-pgit generates nothing for the editor. Every member keeps its own configuration,
+polypack generates nothing for the editor. Every member keeps its own configuration,
 committed, and an editor uses it as it would in a clone of that member alone.
 
 - **Another package is seen through what is installed.** A package held as source
@@ -186,12 +189,12 @@ committed, and an editor uses it as it would in a clone of that member alone.
 - **A new workspace shows no errors.** The built files of every member held as
   source are fetched, so the declarations are there before anything is built.
 - **A change in one member shows in the others once it is built,** not while it is
-  typed. pgit can build a member whenever one of its files is saved.
+  typed. polypack can build a member whenever one of its files is saved.
 - **Go-to-definition leads to source** where the source is held and the member's
   build writes declaration maps. Whether it does is the member's choice.
 - **There is no `tsconfig.json` at the workspace root.** Nothing needs one.
 
-## What pgit generates for the browser
+## What polypack generates for the browser
 
 No bundler is involved. The workspace root is served as static files, and a
 generated import map tells the browser where each bare import leads. It lies under
@@ -231,27 +234,27 @@ package, in every mix.
 ## When a member's dependencies change
 
 A change to a member's dependencies is made the member's own way, with its own
-package manager, and changes the member's lockfile in the same commit. pgit never
+package manager, and changes the member's lockfile in the same commit. polypack never
 writes a lockfile. It installs what the lockfile says.
 
 - **A developer runs the package manager by hand,** as in the repository alone:
-  `pnpm add zod`, for example. No pgit command stands in for it.
+  `pnpm add zod`, for example. No polypack command stands in for it.
 - **By hand, the version is the developer's to get right.** The member states it.
   pnpm started through corepack runs the stated version, and pnpm 12 does not run
   as another version than the stated one. pnpm 10 and npm can. A push checks the
   lockfile with the stated version.
 - **The package manager may then install the tree its own way,** with a copy from
-  the registry where pgit had linked an internal package. In perfect-memory that
+  the registry where polypack had linked an internal package. In perfect-memory that
   is `@nakedjs/server-core`, which is then no longer the checkout of naked-json.
-- **pgit puts the tree right afterwards.** The next time it brings the workspace up
+- **polypack puts the tree right afterwards.** The next time it brings the workspace up
   to date, it makes the member's tree again, from the lockfile as it then is.
-- **Until then the member runs with the copy.** `pgit status` names a member whose
-  tree is not the one pgit made.
+- **Until then the member runs with the copy.** `ppack status` names a member whose
+  tree is not the one polypack made.
 
 ## A script run by hand
 
 A developer runs a member's scripts with its own package manager too: `pnpm test`
-in heidi, for example. The script has to run in the tree pgit made.
+in heidi, for example. The script has to run in the tree polypack made.
 
 - **npm runs a script and does not look at the tree.**
 - **pnpm can install before it runs a script,** where it finds a tree it did not
@@ -263,7 +266,7 @@ in heidi, for example. The script has to run in the tree pgit made.
   script in the tree as it is.
 - **`warn` does as well.** pnpm then says before every script that the tree is not
   its own, and leaves it alone. perfect-memory says `warn` today.
-- **`pgit status` names a pnpm member that says neither.** Nothing is refused: pgit
+- **`ppack status` names a pnpm member that says neither.** Nothing is refused: polypack
   puts the tree right afterwards, as it does after an install by hand.
 - **Cloned alone, such a member no longer installs by itself before a script.**
   After a pull that changes its lockfile, the developer runs `pnpm install`.
@@ -281,14 +284,14 @@ in heidi, for example. The script has to run in the tree pgit made.
   works alone and fails in the polyrepo, and the conversion may not be exact.
 - **Running the member's own package manager for the install.** It copies every
   file into every tree, and it fetches every internal package from the registry
-  only for pgit to replace it. A packaged member has no checkout to run it in.
-- **A pgit command for changing a member's dependencies.** Its links would never
+  only for polypack to replace it. A packaged member has no checkout to run it in.
+- **A polypack command for changing a member's dependencies.** Its links would never
   break. But it is one more command to learn, the member's own package manager run
   by hand would break them all the same, and a member is worked on with its own
   tools.
-- **A note of pnpm's own that pgit writes into the tree,** so that pnpm's check
+- **A note of pnpm's own that polypack writes into the tree,** so that pnpm's check
   before a script passes. No member would say anything. But pnpm's note differs
-  from one pnpm version to the next, and pgit would have to follow each.
+  from one pnpm version to the next, and polypack would have to follow each.
 - **Leaving pnpm's check before a script on.** No member would say anything. But
   a script run by hand would run with copies from the registry.
 - **Resolving internal names through the registry.** Snapshots are not in the
@@ -302,13 +305,13 @@ in heidi, for example. The script has to run in the tree pgit made.
   member for eight lines, and a member is responsible for its own configuration.
 - **`paths` to another member in a `tsconfig.json`.** Committed in a member they
   are paths to another repository, and the member no longer works alone. Generated,
-  they need a configuration that pgit writes into the member.
+  they need a configuration that polypack writes into the member.
 - **Project references to another member in a committed configuration.** They name
   a neighbouring checkout that another developer does not have.
-- **A `tsconfig.json` that pgit generates in every member held as source,** with
+- **A `tsconfig.json` that polypack generates in every member held as source,** with
   references to the others, and the member's own configuration under another name.
   The editor then reads the other members from source, and shows a change while it
-  is typed. But every member has to rename its configuration for pgit, a member
+  is typed. But every member has to rename its configuration for polypack, a member
   cloned alone has none, and the member's own build command no longer fits.
 - **An export condition that points at a member's source files.** A package would
   then have to carry its source, which is exactly what is withheld.

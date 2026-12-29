@@ -1,9 +1,12 @@
 # How members are built, and when
 
 The detail behind two sections of `polygit.idea.md`, "A member works on its own" and
-"Every member builds itself". It says what a member is to pgit, how pgit finds its
+"Every member builds itself". It says what a member is to polypack, how polypack
+finds its
 packages, how a build is decided, and what makes the result reliable. The same rules
 run in a workspace and on the build service.
+
+All of this is polypack's part. pgit knows none of it.
 
 ## Terms
 
@@ -15,20 +18,20 @@ run in a workspace and on the build service.
 | **Build** | One run of a member's own `build` script. |
 | **Built files** | What a build writes into the member's checkout: the files git ignores there, apart from installed packages. |
 | **Fingerprint** | A hash of everything one build is made from. |
-| **Stamp** | The fingerprint of a member's last build in a workspace, with the list of the files that build wrote. pgit keeps it outside the member. |
+| **Stamp** | The fingerprint of a member's last build in a workspace, with the list of the files that build wrote. polypack keeps it outside the member. |
 
 ## A member works on its own
 
-A member is an ordinary repository. Cloned alone, without pgit, it installs, builds
-and tests with its own commands. It does not have to know that it is part of a
+A member is an ordinary repository. Cloned alone, without pgit or polypack, it installs,
+builds and tests with its own commands. It does not have to know that it is part of a
 polyrepo.
 
-- **Its tools, its configuration, its build and its tests are its own.** pgit asks
+- **Its tools, its configuration, its build and its tests are its own.** polypack asks
   for no file name, no layout and no name in them. The two settings it asks for
   are in the table below: where its package manager finds our packages, and for
   pnpm that it does not install before a script.
-- **pgit decides when a member is built, and nothing about how.**
-- **pgit writes nothing into a member** but what the member's own install and build
+- **polypack decides when a member is built, and nothing about how.**
+- **polypack writes nothing into a member** but what the member's own install and build
   write there: installed packages and built files.
 - **A member names nothing outside itself except packages.** No path leads to
   another repository, or to the folder above it, from a dependency or from a
@@ -41,12 +44,12 @@ polyrepo.
   build in, which packages have changed, and where each member lies in a workspace
   are results. A hand-kept copy of a result goes stale, and nothing notices.
 
-| A member states, in the ordinary way | pgit works out |
+| A member states, in the ordinary way | polypack works out |
 |---|---|
 | which of its folders are packages, in the list its own package manager reads | |
 | `"private": true` on a package that is not published | |
 | `"access": "public"` on a package that people outside install | |
-| the name of each package, with a scope or without | |
+| the name of each package | that one which another member depends on has a scope, or is public |
 | where its package manager finds our packages, in its own `.npmrc` | |
 | where it uses pnpm, that pnpm does not install before it runs a script | |
 | its package manager and the exact version of it, as `packageManager` in its root `package.json` | |
@@ -80,7 +83,7 @@ else. The root of a member that only holds other packages is usually marked so.
   the polycommit nor a third-party package.
 - **A name belongs to one package.** Two packages of a polyrepo cannot have the same
   name, in one member or in two. A member that keeps a copy of another member's
-  package gives it up and depends on the package. pgit refuses a push that gives
+  package gives it up and depends on the package. polypack refuses a push that gives
   two packages one name, and names both.
 
 ## The build
@@ -97,28 +100,28 @@ else. The root of a member that only holds other packages is usually marked so.
   dependency, named by a package or once by the member's root, and pinned by the
   member's lockfile like any other. Two members can be on different compilers.
 - **A member states its package manager and the exact version of it,** as
-  `"packageManager": "pnpm@10.33.3"` in its root `package.json`. pgit and the
+  `"packageManager": "pnpm@10.33.3"` in its root `package.json`. polypack and the
   build service run exactly that version, for the script and for packing. Two
   members can be on different versions. A push of a member that does not state it
   is refused.
 - **What a member's root declares for building serves its packages.** What a
   package needs to run, it declares itself.
-- **pgit never runs a build across members.**
-- **pgit installs, and a build only builds.** Inside the polyrepo the exact version
+- **polypack never runs a build across members.**
+- **polypack installs, and a build only builds.** Inside the polyrepo the exact version
   of every third-party package comes from the member's lockfile, and the build of
   every internal package from the polycommit. A build that installed something
   would get around that.
 - **An install runs no script of the member's own packages.** A package manager
   runs `install`, `postinstall` and `prepare` for a member's own packages, and
-  node-gyp where one of them has a `binding.gyp`. pgit runs none of these when it
+  node-gyp where one of them has a `binding.gyp`. polypack runs none of these when it
   makes the tree. Everything a member compiles or generates is made by its `build`
   script, so it has a fingerprint, and others fetch it. perfect-memory compiles
   ten native addons at install today, such as `shared/existence`, and moves that
   into `build`.
 - **A build needs no network.**
-- **A package manager's own check of the tree is off for a script that pgit runs.**
+- **A package manager's own check of the tree is off for a script that polypack runs.**
   pnpm can check, before it runs a script, that it made the installed tree itself,
-  and install again where it did not. pgit made the tree. For a script that a
+  and install again where it did not. polypack made the tree. For a script that a
   developer runs by hand, the member turns the check off itself. See
   `workspace-root.spec.md`.
 - **A build writes only files that git ignores.** Anything else would change what
@@ -151,7 +154,7 @@ The fingerprint of a build is a hash of:
 
 - the member's files, as git names their content, its `build` script and its
   lockfile among them;
-- the versions of Node and of pgit;
+- the versions of Node and of polypack;
 - the platform and its builder image, for a member with a package that differs by
   platform;
 - for every package of another member that it reads, the digest of that package as
@@ -174,7 +177,7 @@ The rules behind it:
 - **A dependency counts by its package, not by its source.** A change that leaves
   a member's packages as they were builds that member and nothing else. A change
   to its tests is one.
-- **A dependency counts whole.** pgit does not know what a member's script reads of
+- **A dependency counts whole.** polypack does not know what a member's script reads of
   a package, so every file of the package counts, its README among them.
 - **Every member that reads a changed package is built once,** also one that
   reaches it only through others. Nothing stops at a reader whose own packages
@@ -187,7 +190,7 @@ The rules behind it:
 
 ## Deciding at the moment of need
 
-When something needs a member that is held as source, pgit brings it up to date.
+When something needs a member that is held as source, polypack brings it up to date.
 
 1. It does the same first for every member this one reads.
 2. It works out the fingerprint.
@@ -210,11 +213,20 @@ When something needs a member that is held as source, pgit brings it up to date.
   that workspace only.
 - **A build in a workspace starts from what is there.** Whether the script builds
   everything or only what changed is the member's business.
-- **A program started without pgit runs whatever was last built.**
+- **A program started without polypack runs whatever was last built.**
 
 ## On the build service
 
-The service builds one member at a time, alone. A build has:
+The build service is village services, hosted in Agent Village extensions. One
+extension answers requests and keeps the records. The builders build and test, and
+this section is about them.
+
+- **A builder is a village service,** hosted in an extension like the other
+  services of the cluster.
+- **A build script reads what its process can read.** So the village process that
+  hosts a builder holds nothing that a build script must not read.
+
+A builder builds one member at a time, alone. A build has:
 
 - the member's files at its recorded commit, and nothing from an earlier build;
 - the packages its packages depend on, installed as packages.
@@ -260,13 +272,13 @@ member keeps its compiled files in packages of their own, one for each platform.
   one platform it fits, in the `os` and `cpu` fields of its `package.json`, and
   its `files` say what it holds. perfect-memory has
   `@perfect-memory/native-darwin-arm64` and `@perfect-memory/native-linux-x64`.
-- **pgit makes no package up,** and needs no list of the files that are compiled.
+- **polypack makes no package up,** and needs no list of the files that are compiled.
 - **The member's build fills the package that fits the machine it runs on.** The
   others stay as they are committed: a `package.json` and nothing compiled.
 - **The build service builds the member once for every platform that one of its
   packages states,** on a builder of that platform. The platform is part of the
   fingerprint of such a build.
-- **From each builder pgit takes the packages that fit its platform.** A package
+- **From each builder polypack takes the packages that fit its platform.** A package
   that states no platform comes out the same on every builder. A difference is an
   error.
 - **A package that needs compiled files names the per-platform packages as
@@ -317,7 +329,7 @@ Inside a member, a package can reach what another of its packages declared, wher
 the member's own package manager lays packages out that way. That is how the member
 behaves alone. For what a package needs to run, the check at packing catches it.
 
-A workspace is weaker than the service. pgit does not know what a build script
+A workspace is weaker than the service. polypack does not know what a build script
 reads, and a build in a workspace is not confined to its member. A member that
 reads another member's files directly can build in a workspace that happens to hold
 them. It fails on the service, when the push is tested. Nothing built in a
@@ -348,19 +360,19 @@ workspace is installed by anyone else, so the harm ends there.
 - **A build order across members kept by hand,** in a script or a project file. It
   repeats what the packages' dependencies say, and nothing checks that it still
   agrees.
-- **The package as the unit of building,** each built by a command that pgit works
+- **The package as the unit of building,** each built by a command that polypack works
   out. Builds are finer, and two members can use each other's packages in both
-  directions. But a member has to be laid out the way pgit expects, under file
-  names that pgit chooses, and its own build script goes unused. It no longer
+  directions. But a member has to be laid out the way polypack expects, under file
+  names that polypack chooses, and its own build script goes unused. It no longer
   builds the same way alone as in the polyrepo.
-- **A build configuration that pgit generates inside a member.** See
+- **A build configuration that polypack generates inside a member.** See
   `workspace-root.spec.md`.
 - **Every folder with a `package.json` as a package.** Fixtures, examples and copies
   have one too. Each would have to be marked private, and a forgotten mark would
   publish it for good.
 - **Every package naming its own compiler.** A member that declares its tools once,
   at its root, would have to change for the polyrepo's sake.
-- **The build command kept in pgit's configuration.** It takes the decision away
+- **The build command kept in polypack's configuration.** It takes the decision away
   from the member.
 - **Removing a member's built files before every build in a workspace.** From what
   state a member builds is its own business. The build service always starts from a
@@ -372,13 +384,13 @@ workspace is installed by anyone else, so the harm ends there.
 - **Fingerprinting a dependency by its source.** Every change would build
   everything above it, also when the built files came out the same.
 - **Fingerprinting a dependency by its declarations alone.** It is right for a
-  compiler and saves builds. But pgit would have to know what each member's script
+  compiler and saves builds. But polypack would have to know what each member's script
   reads.
-- **Checking the files a compiler read.** pgit would have to run the compiler
+- **Checking the files a compiler read.** polypack would have to run the compiler
   itself, with its own options.
-- **Per-platform packages that pgit makes,** from one package that states several
+- **Per-platform packages that polypack makes,** from one package that states several
   platforms. A member would need no packages of its own for them. But the package
-  would have to tell pgit which of its files are compiled, and a member that
+  would have to tell polypack which of its files are compiled, and a member that
   already has such packages would have to give them up.
 - **Compiling native code when a package is installed.** The package would carry
   its native source, the compiled files would be covered by no digest, and every

@@ -4,6 +4,9 @@ The detail behind the hot and cold channels in `polygit.idea.md`: what the two t
 of a branch are, how CI moves the cold one, what pull, push and merge do, and how a
 push that broke a branch is reverted.
 
+All of this is pgit's part. Where packages come in, pgit asks polypack, and the
+text says so.
+
 ## Terms
 
 | Term | Meaning |
@@ -38,6 +41,10 @@ Every branch has two tips. Both are kept in the meta-repository.
 
 ## What CI does
 
+CI is polypack on a builder of the build service, with pgit beside it. It asks pgit
+for the tips of each branch, and tells pgit what passed. The tips themselves are
+pgit's.
+
 For each branch, CI takes the newest hot tip it has not tested. It builds what is
 not built yet and runs the tests of every member whose build inputs changed since
 the cold tip. A member whose inputs did not change was tested there already.
@@ -47,7 +54,8 @@ the packages of the members it reads. The result is kept under the fingerprint o
 build it tested. Inputs that were tested once are not tested again, also when a later
 polycommit comes back to them, as after a revert.
 
-- **It passes.** CI records the polycommit as tested and moves the cold tip to it.
+- **It passes.** CI tells pgit that the polycommit is tested, and pgit records it
+  and moves the cold tip to it.
   Polycommits pushed in between are skipped. The cold tip jumps over them.
 - **It fails.** CI searches the polycommits between the cold tip and the failing one
   for the first that fails. Those that pass in the search are tested, so the cold
@@ -76,18 +84,29 @@ committed. `pgit channel hot` and `pgit channel cold` switch it.
 
 ## Pull
 
-Pull moves the workspace to the tip of its channel.
+Pull moves the workspace to the tip of its channel. It is one command, `pgit pull`.
+
+- **pgit asks polypack first.** polypack fetches the packages of the members that
+  are held as packages, at the commits the tip names. Only then does pgit move a
+  checkout, so a pull happens whole or not at all.
+- **Afterwards polypack makes the trees again** where a member's lockfile or its
+  links have changed. See `workspace-root.spec.md`.
 
 - **On hot** the tip may name members that nobody has built, or that do not build.
-  Packaged members are built on request. If one fails, the pull stays where it was
-  and says which member failed.
+  polypack has packaged members built on request. If one fails, the pull stays
+  where it was and says which member failed.
 - **On cold** everything is built already, and the pull only fetches.
 - **A workspace with commits of its own keeps them.** The tip and the workspace are
   merged member by member (see "Merging two polycommits").
 
 ## Push
 
-Every push goes to the hot tip of the branch, from either channel.
+Every push goes to the hot tip of the branch, from either channel. It is one
+command, `pgit push`.
+
+Before anything is sent, pgit asks polypack, whose checks can refuse the push: a
+range that no published version meets, a lockfile left behind, a circle between
+members. See `versioning.spec.md` and `builds.spec.md`.
 
 1. pgit fetches the hot tip. If it is the workspace's base, nothing needs merging.
 2. Otherwise pgit merges the workspace's polycommit with the hot tip, member by
@@ -179,6 +198,8 @@ has not dealt with. A notice can be overlooked, so a rejection is not a notice.
   command stops before it does anything. It shows the rejection: the push, who
   reverted it and why, and the commands that deal with it. This holds in every
   workspace of that developer.
+- **polypack's commands stop too.** polypack asks pgit before every command of its
+  own.
 - **`pgit postpone` lets exactly one more command run.** After that command the
   developer is stopped again and has to postpone again. Each postponement shows the
   rejection again.
@@ -255,7 +276,7 @@ branch is set so.
 
 ## Channels and versions
 
-`pgit publish` and `pgit release` act on tested polycommits only, by default the
+`ppack publish` and `ppack release` act on tested polycommits only, by default the
 cold tip of a release line. See `versioning.spec.md`.
 
 ## Rejected

@@ -68,8 +68,9 @@ A polycommit records:
 
 - the members: the path and origin of each repository;
 - the exact commit of each member, and the branch a developer lands on there;
-- the toolchain: Node, the protection tools, pgit itself, and for each platform
-  the builder image that native code is compiled on.
+- the toolchain: Node, the protection tools, polypack itself, and for each platform
+  the builder image that native code is compiled on;
+- the version of pgit that goes with it.
 
 Third-party packages are not in it. Each member's own lockfile names the exact ones
 the member gets, and the polycommit names the commit that holds that file.
@@ -98,10 +99,13 @@ A push publishes nothing, and by itself it builds nothing. Most combinations of
 member and polycommit are never installed by anyone, so building them all would
 load the servers and fill the disks for no one's benefit.
 
-- **The build service** is pgit running on a server that holds the source of every
-  member. A developer's pgit asks it for a member at a polycommit. If nobody has
-  asked before, it builds the package then, records the result, and keeps it in a
-  cache.
+- **The build service** is polypack on our own machines. Its builders hold the
+  source of every member. A developer's polypack asks it for a member at a
+  polycommit. If nobody has asked before, it builds the package then, records the
+  result, and keeps it in a cache.
+- **It is made of village services,** hosted in Agent Village extensions like
+  the other services of our cluster. One answers the requests, keeps the records
+  and hands out the packages. Builders build and test. See "What it is built on".
 - **A build is done once.** Every later request for the same thing is served from
   the cache.
 - **The cache has a size limit.** Anything dropped from it can be built again, and
@@ -116,16 +120,16 @@ when CI tested it.
 
 ## A member works on its own
 
-A member is an ordinary repository. Cloned alone, without pgit, it installs, builds
-and tests with its own commands. It does not have to know that it is part of a
-polyrepo.
+A member is an ordinary repository. Cloned alone, without pgit or polypack, it
+installs, builds and tests with its own commands. It does not have to know that it
+is part of a polyrepo.
 
-- **Its tools, its configuration, its build and its tests are its own.** pgit asks
-  for no file name, no layout and no name in them, and for two settings: where
+- **Its tools, its configuration, its build and its tests are its own.** polypack
+  asks for no file name, no layout and no name in them, and for two settings: where
   its package manager finds our packages, and for pnpm that it does not install
   before a script.
-- **pgit writes nothing into a member** but what the member's own install and build
-  write there.
+- **polypack writes nothing into a member** but what the member's own install and
+  build write there.
 - **A member names nothing outside itself except packages.** No path leads from it
   to another repository.
 - **Its own lockfile decides its third-party packages,** and its own package
@@ -164,11 +168,11 @@ another repository by a path, and it installs alone.
 
 ## Every member builds itself
 
-pgit decides when a member is built. How is the member's business.
+polypack decides when a member is built. How is the member's business.
 
 - **Its own script, its own tools.** A member is built by the `build` script of its
   root `package.json`, and tested by its `test` script. Two members can be on
-  different compilers. pgit never runs one build across members.
+  different compilers. polypack never runs one build across members.
 - **The same build in both places.** A workspace builds a member with the script
   the build service runs.
 - **What cannot be worked out is stated once.** A member lists which of its folders
@@ -187,7 +191,7 @@ pgit decides when a member is built. How is the member's business.
   the platform they fit. The service fills each on a builder of that platform.
   Nothing is compiled when a package is installed.
 
-An editor is given nothing by pgit. It uses each member's own configuration, and
+An editor is given nothing by polypack. It uses each member's own configuration, and
 sees a change in another member once that member is built.
 
 Details are in `builds.spec.md`.
@@ -199,7 +203,7 @@ This is the invariant the rest exists to protect, so it is stated exactly.
 - **An artifact depends only on recorded things:** the member's commit, the
   toolchain, and the artifacts of the packages it depends on. The build service
   builds it once. Anyone holding that member's source can build it again and get the
-  same content. `pgit verify` does exactly that and compares the content digest
+  same content. `ppack verify` does exactly that and compares the content digest
   with the recorded one.
 - **Running from source differs only in form.** A member that has opted in to
   protection (see `protection.idea.md`) is protected in its package and plain when
@@ -250,24 +254,24 @@ A package built on demand gets an automatic **snapshot** version, named from its
 content. Snapshots live in the build service's cache and never enter the registry.
 
 An official, **stable** version is created only on purpose, and only stable versions
-enter the registry. Three commands do this, and each means what its name means
-elsewhere:
+enter the registry. Three commands of polypack do this, and each means what its
+name means elsewhere:
 
-- **`pgit version`** raises the number in a member's `package.json` and commits it
+- **`ppack version`** raises the number in a member's `package.json` and commits it
   there. It says "new features" or "breaking". It publishes nothing.
-- **`pgit publish`** gives one member its stable version in the registry, together
+- **`ppack publish`** gives one member its stable version in the registry, together
   with the members it depends on that lack one. This is how a product is released
   on its own schedule.
-- **`pgit release`** names the polycommit and publishes every member that lacks a
+- **`ppack release`** names the polycommit and publishes every member that lacks a
   stable version. A release contains only stable versions, never a snapshot.
 
-`pgit version` and `pgit publish` take one package by name, or a path, which means
+`ppack version` and `ppack publish` take one package by name, or a path, which means
 every package under it that has changed. What has changed is known from content, so
 nobody keeps a list of it.
 
 Publishing and releasing need no commit in any member. They give stable names to
 content that was already built and tested. People decide minor and major with
-`pgit version`; patch numbers are assigned automatically.
+`ppack version`; patch numbers are assigned automatically.
 
 A build that changes nothing publishes nothing. A commit that touches only
 documentation, tests or CI configuration produces no new version. A compiler upgrade
@@ -289,27 +293,66 @@ Many members hold products that people outside the polyrepo install. Such a
 - **Someone outside installs by ranges.** The exact result is promised inside the
   polyrepo only.
 
-A package's name is its own choice, with a scope or without. It is a marketing and
-packaging choice, and pgit dictates none.
+A package's name is its own choice, with one limit. A package that another member
+depends on, and that is not public, has a scope. A stock package manager can send
+only a scope to our registry.
 
 Details are in `versioning.spec.md`.
 
-## pgit builds and publishes
+## Two tools: pgit and polypack
 
-The tool that records which version belongs to which commit is also the tool that
+Two tools do the work.
+
+- **pgit knows git.** It holds the meta-repository and the members' checkouts. It
+  clones, pulls and pushes, keeps the branches and the two channels, and reverts.
+  It does not know what a package is.
+- **polypack knows packages.** It reads every member's `package.json` and
+  lockfile, installs each member from them, links the internal packages in, works
+  out the order, and builds, tests, packs and publishes. On a server it is the
+  build service.
+- **Pull is one command, and push is one command.** `pgit pull` and `pgit push`
+  call polypack as part of what they do. Nobody runs two tools to get the latest
+  of every repository, or to hand it on.
+- **A member that holds no package is pgit's alone.** swift-dockkit is pulled and
+  pushed like any member, and polypack has nothing to say about it.
+
+pgit knows four things about the other side, and nothing more.
+
+- **A member can be absent.** polypack holds it as a package instead. To pgit that
+  is a normal state, and not a clone that failed.
+- **polypack is asked before a workspace moves.** A pull moves no checkout until
+  polypack has the packages of the absent members at the new polycommit. A pull
+  so happens whole, or not at all.
+- **polypack is asked before a push.** Its checks can refuse the push: a range
+  that no published version meets, a lockfile left behind, a circle between
+  members.
+- **polypack hands pgit what is to be kept for everyone:** that a polycommit is
+  tested, a release, the confirmation that a package may go public. pgit keeps it
+  in the meta-repository, and moves the cold tip when a polycommit is tested.
+
+The polycommit names the version of both tools, so a workspace runs a pgit and a
+polypack that fit each other.
+
+polypack has a part for each package manager that its members use.
+
+- **Most of it is the same for all of them:** the order, what has changed,
+  building when first needed, the build service.
+- **A part says what differs:** which packages a member holds, what they name, and
+  how they are installed, packed and published.
+- **The first two parts are for npm and pnpm.**
+- **A member whose package manager has no part yet is left alone by polypack.**
+  village-keeper is a Rust repository, and always-on holds Swift packages beside
+  its npm packages. pgit pulls and pushes them all the same.
+
+polypack records which version belongs to which commit, and it is also what
 produces the package. If something else built the package, the record would be a
-claim that nothing checks. pgit runs one fixed pipeline (build, protect, pack,
+claim that nothing checks. polypack runs one fixed pipeline (build, protect, pack,
 record, and for a stable version publish) and calls each member's own configured
 tools for the steps.
 
 Only the build service builds what other people install, and only it publishes. A
 developer's machine never does, because a version must map to one commit built by
 one known toolchain.
-
-pgit is also the package tooling, despite its name. It reads every member's
-`package.json` and lockfile, installs each member from them, links the internal
-packages in, and raises a member's version. There is no second tool to keep in step
-with it.
 
 Who may do what follows from what each act changes.
 
@@ -321,7 +364,9 @@ Who may do what follows from what each act changes.
 - **Releasing** is for a small named group, because a release names a combination
   for good, on everyone's behalf.
 
-The build service does the publishing, so it is also what checks the permission.
+The build service does the publishing. Whether the one who asked for it may is the
+village's answer: the build service asks the village's access check, and the
+registry asks it again at its own door.
 
 A release publishes whatever the cold tip holds. A member's declared version
 therefore has to be right for what is on the branch: a new major is raised in the
@@ -331,14 +376,14 @@ same change that breaks compatibility, not before it.
 
 - **Each member's own package manager and lockfile** say what the member gets and
   how it is laid out.
-  - The member states the package manager's exact version, and pgit and the build
-    service run that one.
-  - pgit makes that tree itself, for every member separately, and links the
+  - The member states the package manager's exact version, and polypack and the
+    build service run that one.
+  - polypack makes that tree itself, for every member separately, and links the
     internal packages in. See `workspace-root.spec.md`.
   - A developer changes a member's dependencies with that package manager, by
-    hand. Where it leaves a copy from the registry in place of a link, pgit makes
-    the tree again the next time it brings the workspace up to date.
-  - A script run by hand runs in the tree pgit made. pnpm can install before a
+    hand. Where it leaves a copy from the registry in place of a link, polypack
+    makes the tree again the next time it brings the workspace up to date.
+  - A script run by hand runs in the tree polypack made. pnpm can install before a
     script, and a member that uses pnpm turns that off in its own settings.
   - It keeps each file once on disk and places it into every tree, so a further
     workspace, worktree set or preview costs almost nothing.
@@ -350,23 +395,39 @@ same change that breaks compatibility, not before it.
   - Who may read or publish a package is the village's answer, by package and by
     caller. It knows nothing about repositories, and nothing is served to a
     caller the village does not know.
-  - It answers every name, so a member can send all its names to it. Our
-    packages it answers itself. Every other name it passes on to the public
-    registry, and keeps what it gets.
-  - It never passes on a name of ours. A private package can so do without a
-    scope, in a member that is cloned alone too.
+  - It answers only our names. It fetches nothing from the public registry and
+    keeps nothing of it. A member sends it the scopes of our private packages,
+    and asks the public registry for everything else.
   - It has access to Perfect Memory and Heidi, and holds a database of all
-    packages. Every name of ours is in it.
+    packages.
   - It also holds packages of ours from repositories outside the polyrepo. To the
     polyrepo those are third-party packages.
+- **The build service** is village services. Our cluster runs Node processes
+  based on the village kernel, and each is a server that runs services. Building
+  and testing are server services like the dozens it runs already, and are hosted
+  in Agent Village extensions in the same way.
+  - One extension answers at a burpanet name of its own, asks the village's
+    access check, keeps the build records and the queue, hands out built
+    packages, and publishes through the registry's front door like any caller.
+  - A builder is such a service too: polypack, with pgit beside it to read the
+    polycommits, hosted in an extension. It holds the source, builds and tests.
+  - There is a builder for each platform, a Mac among them for native code.
+  - A build script is trusted, and reads what its process can read. So the
+    village process that hosts a builder holds nothing that a build script must
+    not read.
+  - The builder is polypack's own. village-keeper, which puts a village on a
+    machine, is not it: the keeper makes one whole tree to lay down, and a
+    builder makes packages for whoever asks.
+  - No request waits for a build. The extension answers at once: with the
+    package, or that it is being built and when to ask again.
 - **The public npm registry** is where third-party packages come from, and where
   public packages also go. Only the build service can publish there.
   - The build service keeps every third-party package that a build has used, for
     good. A version that is withdrawn from the public registry is so still there
     for an old build and for a new workspace.
-- **burpanet** carries what pgit, the build service and the registry say to each
-  other. The build service and the registry are burpanet hosts, and pgit sends
-  them requests. It is what we use between processes and machines everywhere
+- **burpanet** carries what polypack, the build service and the registry say to
+  each other. The build service and the registry are burpanet hosts, and polypack
+  sends them requests. It is what we use between processes and machines everywhere
   else.
 - **git** names content. The fingerprint of a build uses the names git already has
   for a package's files.
@@ -385,13 +446,17 @@ Lacking source is a security boundary, not a convenience. Six things follow.
   member's owner can ask for minification or obfuscation, and it then applies to
   every package of that member, snapshot and stable version alike. See
   `protection.idea.md`.
-- **The build service holds all the source.** Apart from the repositories
-  themselves it is the one place that does, and it hands out packages only.
-- **A build script is trusted.** It runs on the build service, and nothing there
+- **The builders hold all the source.** Apart from the repositories themselves
+  they are the one place that does, and the build service hands out packages
+  only.
+- **A build script is trusted.** It runs on a builder, and nothing there
   confines it to its own member. So the boundary holds for everyone who receives
   packages. It does not hold against someone who may commit to a member and sets
   out to read another through its build. The builder has no network while a
   build runs, so what a script reads leaves only in the member's own package.
+- **The process that hosts a builder holds nothing a build script must not
+  read.** Not the registry's key, and not what the village knows about who may do
+  what.
 - **A public package is given to everyone.** Withholding a member's source keeps
   its source back. It does not keep back what its public packages contain.
 
@@ -449,18 +514,21 @@ Details are in `channels.spec.md`.
 
 ## Clone, pull, push
 
-pgit's git operations act on a whole workspace at once.
+pgit acts on a whole workspace at once, and each of these is one command. Where
+packages come in, pgit calls polypack as part of it.
 
 - **Clone** creates a workspace from the meta-repository: every member at its
   recorded commit, as source where the developer has access and as a package where
   not. A new workspace starts on the cold channel, where everything is built.
 - **Pull** advances to the tip of the workspace's channel. Packaged members are
-  fetched at their new commits. On hot they are built first if nobody needed them
+  fetched at their new commits, by polypack, before any checkout moves. On hot
+  they are built first if nobody needed them
   before, and if one does not build, the pull stays where it was and says which. On
   cold they are built already. Members added since the last pull appear by
   themselves. A member that has left the polycommit stays on disk untouched and is
   no longer a member.
-- **Push** goes to the hot tip. It sends the members first and the meta-repository
+- **Push** goes to the hot tip. polypack's checks come first, and can refuse it.
+  It sends the members first and the meta-repository
   last, so no polycommit ever names a commit that nobody can fetch. If the hot tip
   has moved on, the two are merged as part of the push. A push changes nothing in
   the workspace.
@@ -481,12 +549,19 @@ to each other, never to the main checkout.
   nothing.
 - **A dropped build can always be built again,** and must come out identical.
 - **One copy of each internal package** in a workspace, however its members are held.
-- **A member works on its own,** without pgit, with its own tools, configuration,
+- **pgit does not know what a package is.** What concerns packages, it asks
+  polypack.
+- **Pull is one command, and push is one command,** although two tools do the
+  work.
+- **A pull happens whole, or not at all.**
+- **A member works on its own,** without pgit or polypack, with its own tools,
+  configuration,
   build and tests.
-- **pgit writes nothing into a member** but what its own install and build write.
+- **polypack writes nothing into a member** but what its own install and build
+  write.
 - **Nothing committed in a member names a path outside it.** A package's
   `package.json` lists internal dependencies as ordinary packages, and no
-  configuration reaches into another repository. What pgit generates from the
+  configuration reaches into another repository. What polypack generates from the
   polycommit decides between source and package. No `file:../x` appears in a
   member.
 - **A member is built by its own `build` script,** the same in a workspace and on
@@ -512,14 +587,18 @@ to each other, never to the main checkout.
 - **Withheld source stays withheld.** Nothing a developer receives contains source
   they are not given.
 - **Only the build service builds what others install, and only it publishes.**
+- **Building and testing are village services,** hosted in extensions like any
+  other.
 - **Of our packages the registry holds only stable versions.**
 - **A stable version of a public package is in both registries,** as the same file.
 - **A public package depends only on public packages.**
 - **A package goes public only after one of its owners has confirmed it by name.**
-- **A package's name is its own choice,** with a scope or without. pgit dictates
-  none.
-- **A private name never reaches the public registry:** not from pgit, and not
-  from our registry, which a member sends its private names to.
+- **A package's name is its own choice.** One that another member depends on,
+  and that is not public, has a scope.
+- **Our registry answers only our names.**
+- **A private name never reaches the public registry:** not from polypack, and not
+  from a member cloned alone, which sends the scope of a private package to our
+  registry.
 - **A version number means one content, for good.** A number is never reused, and
   content that already has a stable version never gets another.
 - **A release contains only stable versions,** and creates the ones that are
@@ -560,11 +639,18 @@ to each other, never to the main checkout.
   one unchanged commit would come out as many packages that differ only in number.
 - **`file:../x` in a member.** It fixes a workspace layout into a repository that
   must also build on its own from the registry.
-- **A transition in which a repository comes in with its paths,** and pgit reads
+- **A transition in which a repository comes in with its paths,** and polypack reads
   `link:../x` as a dependency on member x. Every repository could come in at once.
-  But pgit would have a second way to find an internal package, the member would
+  But polypack would have a second way to find an internal package, the member would
   still not install alone, and the build service would have to lay repositories
   side by side.
+- **One tool for git and for packages.** There would be one thing to install, and
+  no second tool to keep in step with it. But the git side is useful where nothing
+  is a package, the package side changes with every package manager, and each can
+  be built and tried by itself.
+- **A package tool for each ecosystem.** Each would be small. But a member can
+  hold packages of two ecosystems, as always-on does, and the build order is one
+  order over all members.
 - **Publishing from developer machines.** Their toolchains are not controlled, and
   a version would stop mapping to one commit.
 - **Treating "source for everything" as the main case.** Most developers lack some
@@ -587,8 +673,8 @@ to each other, never to the main checkout.
   differently in a workspace than on the build service.
 - **A build order across members kept by hand,** in a script or a project file. It
   repeats what the packages' dependencies already say.
-- **Adapting each member to pgit,** with a file name, a layout or a build command
-  that pgit chooses. A member has to work alone, the way it did before.
+- **Adapting each member to polypack,** with a file name, a layout or a build
+  command that polypack chooses. A member has to work alone, the way it did before.
 - **Compiling native code when a package is installed.** The package would carry
   its native source, the compiled files would be covered by no digest, and every
   machine would need a compiler.
@@ -603,6 +689,21 @@ to each other, never to the main checkout.
 - **A registry server of its own,** such as Verdaccio run by itself. It is one more
   machine to look after, with a port, a certificate, a configuration and a list
   of users.
+- **Builders that are no village services,** programs of their own outside
+  every village process. A build script could then reach nothing of a village's
+  by construction. But building and testing are server services like the others
+  of the cluster, and a second way to host a service would have to be made and
+  looked after.
+- **village-keeper as the builder.** It already builds every repository from
+  pinned commits. But it makes one tree for one machine, by steps in one order,
+  and no package, no test result and no record for a member comes out of it.
+- **The records of the build service split over several extensions,** one for
+  the queue, one for the built packages, one for what is tested. Each would be
+  small. But one build record ties the fingerprint, the digest, the version, the
+  tested mark and the file together, and it would be split between them.
+- **The build service as a part of the registry.** There would be one extension.
+  But the registry has to work by itself, and the build service publishes into it
+  like any other caller.
 
 ## See also
 
@@ -610,8 +711,8 @@ to each other, never to the main checkout.
   assigned, publishing and releases.
 - `channels.spec.md`: the hot and cold tips, what CI does, pull, push and merge, and
   reverting a push.
-- `builds.spec.md`: what a member is to pgit, how its packages are found, how a
+- `builds.spec.md`: what a member is to polypack, how its packages are found, how a
   build is decided, and what makes an undeclared dependency fail.
-- `workspace-root.spec.md`: what pgit generates so that every mix installs and
+- `workspace-root.spec.md`: what polypack generates so that every mix installs and
   resolves the same, and what the editor is given.
 - `protection.idea.md`: opt-in minification and obfuscation of a member's package.

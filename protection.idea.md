@@ -47,7 +47,7 @@ The reasons it is not a default:
 ## The same output every time
 
 A build that was dropped from the cache must come out identical when it is built
-again, and `pgit verify` rebuilds a package to compare its content with the
+again, and `ppack verify` rebuilds a package to compare its content with the
 recorded digest. So protection has to give the same output for the same input,
 every time.
 

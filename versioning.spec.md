@@ -5,6 +5,9 @@ built on demand, how a version is chosen, and what publishing and releasing do. 
 reason is given wherever a rule is not obvious. Channels, pull, push and merging are
 in `channels.spec.md`.
 
+Nearly all of this is polypack's part. The polycommit and the meta-repository are
+pgit's, and polypack asks pgit for them.
+
 ## Terms
 
 | Term | Meaning |
@@ -15,12 +18,13 @@ in `channels.spec.md`.
 | **Package** | What a member publishes: a directory with a `package.json` that is not marked private. A member holds one or more. |
 | **Artifact** | A package as built at one polycommit. |
 | **Digest** | The identity of an artifact's content, independent of the version it carries. |
-| **Build service** | pgit running on a server that holds the source of every member. It builds artifacts on request and is the only thing that publishes. It also keeps every third-party package that a build has used. |
+| **Build service** | polypack as services of our villages, hosted in Agent Village extensions. One extension answers requests, keeps the build records and publishes. Builders build and test. It builds artifacts on request and is the only thing that publishes. It also keeps every third-party package that a build has used. |
+| **Builder** | A village service of the build service, hosted in an extension. It holds the source of every member and builds and tests, for one platform. |
 | **Build record** | The permanent note of one build: the fingerprint of its inputs, its digest, version and checksum. |
 | **Builder image** | The fixed set of tools that native code is compiled with on one platform: the C and C++ compiler, CMake, Python, the platform's SDK and the Node headers, at exact versions. It has a name. |
 | **Snapshot version** | An automatic prerelease version such as `3.5.0-dev.9f3a2c1`. Named from the digest. Lives in the build service's cache, never in the registry. |
-| **Stable version** | A plain semver version such as `3.5.0`. Created only by `pgit publish` or `pgit release`. The only kind in the registry. |
-| **Registry** | The polyrepo's own, private registry: villaccio, run by our own cluster. It holds every stable version of our packages. It answers every other name from the public registry, and keeps what it gets. |
+| **Stable version** | A plain semver version such as `3.5.0`. Created only by `ppack publish` or `ppack release`. The only kind in the registry. |
+| **Registry** | The polyrepo's own, private registry: villaccio, run by our own cluster. It holds every stable version of our packages, and answers for no other name. |
 | **Public registry** | The registry that people outside the polyrepo install from. It holds the stable versions of public packages. |
 | **Public package** | A package that people outside the polyrepo install. |
 | **Release line** | A branch of the meta-repository whose polycommits may be published and released, such as `main`. |
@@ -76,8 +80,10 @@ members side by side.
 Once for the whole polycommit:
 
 - The **toolchain coordinate**: the exact versions of Node, each protection tool
-  with its settings, and pgit, and for each platform the builder image that
+  with its settings, and polypack, and for each platform the builder image that
   native code is compiled on.
+- The version of pgit that goes with it. It is no input of a build. A workspace
+  runs a pgit and a polypack that fit each other.
 
 Native code is compiled with what the builder image holds, and with nothing else.
 
@@ -96,7 +102,7 @@ Native code is compiled with what the builder image holds, and with nothing else
   perfect-memory compiles every addon against the headers of Node 22.19.0, 24.18.1
   and 26.3.1, and loads each under that Node. Which versions a member's `build`
   compiles for, and which its `test` starts, is the member's business.
-- **pgit itself runs every script under the polycommit's one Node.**
+- **polypack itself runs every script under the polycommit's one Node.**
 - **A version that the image lacks fails the build.** It comes with a new image.
 - **A developer's own machine is not an image.** See `builds.spec.md`.
 
@@ -145,7 +151,7 @@ from it. Four things follow.
   code and leaves those alone. So a member builds to the same output against a
   dependency's protected package as against that dependency's source. This is what
   lets a developer's rebuild match the build service's bytes in a mixed workspace.
-  pgit cannot check it, because how a member builds is its own business. A member
+  polypack cannot check it, because how a member builds is its own business. A member
   that copies another package's code into its own built files breaks it.
 - **Uncommitted edits are outside the function.** The guarantee is for a clean tree.
 
@@ -173,9 +179,13 @@ it was published.
 A push builds nothing by itself. An artifact is built the first time someone needs
 it: a developer who pulls, or CI when it tests a polycommit.
 
-**The request.** A developer's pgit asks the build service for a member at a
+**The request.** A developer's polypack asks the build service for a member at a
 polycommit. Only a pushed polycommit can be asked for, because the service must be
 able to fetch it and the member commits it names.
+
+**The answer comes at once.** It is the artifact, or that the artifact is being
+built and when to ask again. No request is held open while a build runs: a build
+takes minutes, and a request through the village has seconds.
 
 **The lookup.** The service works out the fingerprint of that build. If a build
 record with the same fingerprint exists, the artifact is served from the cache. Two polycommits
@@ -185,7 +195,8 @@ that do not differ in a member's inputs therefore share one build of it.
 built yet, then the member itself against them. It runs the pipeline (build,
 protect if the member has opted in, pack), computes the digest, assigns the
 version, writes the build record, and puts the artifact in the cache. Several
-requests for the same build wait for one build.
+requests for the same build get one build. A builder does the building. The
+extension that answers requests keeps the record and the artifact.
 
 **The build record** holds the inputs, the digest, the version and the tarball
 checksum, and for a package of a lockstep group the packages it names at the
@@ -208,7 +219,7 @@ member whose own commit did not change but which no longer builds against a chan
 dependency. The requester is told which member failed and why, and is shown no code
 from a member whose source they are not given.
 
-**What the requester gets** is the artifact with its version and checksum. pgit
+**What the requester gets** is the artifact with its version and checksum. polypack
 verifies the checksum before it puts the package in place.
 
 **CI is an ordinary requester.** Testing a polycommit asks for every member whose
@@ -280,7 +291,7 @@ Two consequences of stamping are worth knowing.
 
 - The `package.json` in a member's source can show a lower patch number than the
   newest published version. The declared version is the line, not the latest
-  number. pgit shows the real one.
+  number. polypack shows the real one.
 - Code that reads its own version sees the declared version when run from source
   and the built version when run from a package. Nothing else differs between the
   two.
@@ -291,15 +302,16 @@ registry, so no outside install or range ever picks one up.
 
 ## The three commands
 
-Each means what its name means elsewhere in the npm world.
+They are polypack's commands. Each means what its name means elsewhere in the npm
+world.
 
 | Command | What it does | What it never does |
 |---|---|---|
-| `pgit version <package or path> <minor\|major\|x.y.z>` | Raises the declared version in the package's `package.json` and commits it in its member. | Publish anything. |
-| `pgit publish <package or path>` | Gives the package a stable version in the registry, and first does the same for every package it depends on that lacks one. Builds whatever is not built yet. | Commit anything. |
-| `pgit release <name>` | Publishes every member that lacks a stable version, in dependency order, then gives the polycommit its immutable name. | Commit anything, or run `pgit version`. |
+| `ppack version <package or path> <minor\|major\|x.y.z>` | Raises the declared version in the package's `package.json` and commits it in its member. | Publish anything. |
+| `ppack publish <package or path>` | Gives the package a stable version in the registry, and first does the same for every package it depends on that lacks one. Builds whatever is not built yet. | Commit anything. |
+| `ppack release <name>` | Publishes every member that lacks a stable version, in dependency order, then gives the polycommit its immutable name. | Commit anything, or run `ppack version`. |
 
-`pgit publish` and `pgit release` act on a polycommit, never on a working folder,
+`ppack publish` and `ppack release` act on a polycommit, never on a working folder,
 and the build service does the work. The polycommit must be on a release line and
 be tested. By default it is the cold tip of that line. A polycommit that CI skipped
 is tested first, and a failure stops everything before anything is published.
@@ -307,7 +319,7 @@ is tested first, and a failure stops everything before anything is published.
 Both commands are safe to run again after an interruption. Members that already got
 their stable version are skipped.
 
-A release does not run `pgit version` because that would commit to members, and the
+A release does not run `ppack version` because that would commit to members, and the
 polycommit released would then not be the one tested. The only number that can be
 chosen without a person is the patch number, and publishing assigns that without a
 commit.
@@ -324,19 +336,19 @@ Both take one package, or a folder.
 - **A name and a path are told apart by their form,** because a member and one of
   its packages can have the same name. A path starts with `./`.
 - **A package has changed when its content has no stable version.** The digest
-  says so, and nobody keeps a list of what changed. `pgit version` acts in a
+  says so, and nobody keeps a list of what changed. `ppack version` acts in a
   workspace, so it first brings the packages under the path up to date.
 - **With a path, an unchanged package is left alone** by both commands.
-- **`pgit publish` with a path** publishes every changed package under it, and
+- **`ppack publish` with a path** publishes every changed package under it, and
   first the packages those depend on that lack a stable version, wherever they are.
-- **`pgit version` with a path** raises `minor` or `major` in every changed package
+- **`ppack version` with a path** raises `minor` or `major` in every changed package
   under it, each from its own number. An exact number is given to one package or to
   a lockstep group.
 - **A package in a lockstep group is raised with its group,** whichever of them is
   named.
 - **Three things cannot be detected, and are stated.** Whether a package is
   published at all is its `"private"` mark. Whether it is also published outside
-  is its `"access"` mark. Whether a change is minor or major is what `pgit version`
+  is its `"access"` mark. Whether a change is minor or major is what `ppack version`
   is told.
 
 ## Releases
@@ -361,7 +373,7 @@ Both take one package, or a folder.
   `package.json`, such as `"@org/util": "^1.2"`. They are published as written. The
   member therefore installs on its own from the registry like any package, and a new
   version of a dependency does not force a new version of its dependents.
-- **Inside a workspace the ranges choose nothing.** pgit links every internal
+- **Inside a workspace the ranges choose nothing.** polypack links every internal
   package, either to its source checkout or to one exact artifact. This is also what makes snapshots usable at all, since a
   prerelease version never satisfies an ordinary range.
 - **A declared range is always met by a published version.** A push is refused
@@ -373,7 +385,7 @@ Both take one package, or a folder.
   afterwards.** Inside the polyrepo it gets the current build whatever its range
   says, so both changes can go in one push. The range is raised once the new
   version is published. Until then it admits a version the member no longer works
-  with, and pgit cannot see that.
+  with, and polypack cannot see that.
 - **A new package is published before another member declares it.** Packages of
   one member can depend on each other at once.
 - **A member that waits before it takes new versions exempts our own packages.**
@@ -407,20 +419,20 @@ member that uses npm says the same with an exact version.
   packages. A member whose packages all name each other with `workspace:*` is
   published whole, at one number.
 - **The packages of a group declare one version.** A push is refused where two of
-  them differ, and names each package with its number. `pgit version` with an
+  them differ, and names each package with its number. `ppack version` with an
   exact number writes that number into all of them.
 - **A group has a stable version when one number names the content of every
   package of it.** Where none does, the whole group gets a new number. A package
   of a group can so hold content that has a number already, and get another.
-- **pgit writes the number in.** When pnpm packs, it writes the version that the
+- **polypack writes the number in.** When pnpm packs, it writes the version that the
   other package declares, and npm packs the number that the source has.
   Publishing gives numbers without a commit, so the
   declared number can be behind the one the group gets. Left as packed,
   `@perfect-memory/type` 1.0.1 would name `@perfect-memory/numeric` 1.0.0.
-- **Nothing else in the package changes.** pgit writes the package's own number
+- **Nothing else in the package changes.** polypack writes the package's own number
   and the group's into `package.json`. Every other byte stays as it was packed,
   and where the declared number is the one given, nothing is written.
-- **`pgit version` raises every package of the group,** in their `package.json`
+- **`ppack version` raises every package of the group,** in their `package.json`
   files. In a member that uses pnpm nothing else changes: pnpm's lockfile holds no
   number of the member's own packages.
 - **A raise with nothing else changed publishes nothing.** The numbers are left
@@ -443,7 +455,7 @@ member that uses npm says the same with an exact version.
 - **The exact number is the one that the named package declares.** A push is
   refused where it is another. npm takes the package from the member only where
   the number fits, and otherwise asks the registry for it.
-- **In such a member `pgit version` also writes the new number where the packages
+- **In such a member `ppack version` also writes the new number where the packages
   name each other,** and has the member's npm bring the lockfile up to date, in
   the same commit. npm's lockfile holds the number of each of the member's own
   packages. npm does this without asking the registry.
@@ -458,8 +470,8 @@ one.
 - **A package states that it is public,** with `"publishConfig": { "access":
   "public" }` in its `package.json`. It is a decision, so it is stated and not
   worked out. A package that does not state it stays in the private registry.
-- **A stable version of a public package is in both registries.** `pgit publish`
-  and `pgit release` send it to both, and neither is finished before both have it.
+- **A stable version of a public package is in both registries.** `ppack publish`
+  and `ppack release` send it to both, and neither is finished before both have it.
   So a release sends every changed public package out.
 - **Only stable versions leave the polyrepo.** A snapshot never does.
 - **Both registries hold the same file,** with one checksum.
@@ -484,9 +496,9 @@ The line in a `package.json` can be added by anyone who may commit to the member
 and a public version cannot be taken back. So the line alone sends nothing out.
 
 - **A package goes public only after one of its owners has confirmed it,** by
-  name, with `pgit allow-public <package>`. The command publishes nothing.
+  name, with `ppack allow-public <package>`. The command publishes nothing.
 - **It is confirmed once.** Every later version goes out without asking.
-- **Until then nothing of it is published.** `pgit publish` and `pgit release` stop
+- **Until then nothing of it is published.** `ppack publish` and `ppack release` stop
   before they publish anything, and name every package that waits for its owners.
 - **Each package is confirmed by its own owners,** also when it is the publishing
   of another package that asks for it.
@@ -498,45 +510,39 @@ and a public version cannot be taken back. So the line alone sends nothing out.
 
 ### Names
 
-- **A package's name is its own choice,** with a scope or without. It is a
-  marketing and packaging choice, made for each package. pgit asks for no scope
-  and refuses no name for its form. burpanet keeps its name, and so does
-  `flow-core`.
+- **A package's name is its own choice,** with one limit: a package that another
+  member depends on, and that is not public, has a scope. burpanet keeps its name
+  by being public. `flow-core`, which agent-village-flow depends on, gets a scope
+  or becomes public.
+- **The limit is the package manager's.** A stock npm or pnpm can send a scope to
+  a second registry, and nothing finer. Our registry answers only our names. So
+  a private name without a scope would be asked for at the public registry, in a
+  member that is cloned alone.
+- **A package that no other member depends on can do without a scope,** public or
+  not. Nobody looks its name up.
+- **A push is refused where a member depends on a package of another member that
+  has no scope and is not public.** It names both packages.
 - **The name of a public package has to be ours on the public registry.** Before a
   package goes there for the first time, the build service checks that the name is
   free or already belongs to the polyrepo's account. Otherwise it refuses.
-- **Inside a workspace pgit looks no internal name up at all.** See
+- **Inside a workspace polypack looks no internal name up at all.** See
   `workspace-root.spec.md`. What a package is called changes nothing there.
 - **Alone, a member installs with its own package manager, which looks names up.**
   It sends a scope to the registry that the member names for it in its `.npmrc`,
-  and every name without a scope to one registry.
-- **Our registry answers every name.** A member can so send all its names to it,
-  with one line in its own `.npmrc`. That is how a member that is cloned alone
-  gets a private package without a scope. agent-village-flow gets `flow-core`
-  this way.
-- **Our packages it answers itself. Every other name it passes on to the public
-  registry,** and it keeps what it gets.
-- **It never passes on a name of ours.** A name is ours when a member publishes a
-  package under it, or when the registry holds a package of ours from outside the
-  polyrepo. The registry keeps every name of ours in its own database. pgit tells
-  it a new name at the push that brings it, before any version exists. For such a
-  name the registry answers with what it has, or with nothing.
-- **A name that no push has brought yet is passed on like any other.** The
-  registry cannot know that it is ours. A developer who asks for such a name by
-  hand, before the member that holds it is pushed, sends the name to the public
-  registry.
-- **It passes on when each version was published,** as the public registry says
-  it. A member that takes no version younger than some days needs that. Without
-  it pnpm 10 refuses every version, and pnpm 12 takes one with nothing to tell
-  its age by.
-- **npm writes our registry's address into the lockfile, for every file,** the
-  third-party ones included. So the address of the registry has to last.
-- **A name of ours hides the public package of the same name,** for every member
-  that sends the name to our registry. perfect-memory-research holds its own
-  `@duckdb/node-bindings`, and gets that one.
-- **A member that depends on a private package sends its name to our registry,**
-  by the line for all names or by a line for its scope. A push is refused where it
-  does not, because the member would not install alone.
+  and every other name to the public registry.
+- **Our registry answers only our names.** For any other name it says that there
+  is no such package. It fetches nothing from the public registry, and keeps
+  nothing of it.
+- **A scope goes to one registry, whole.** A member cannot take one package of a
+  scope from our registry and its neighbours from the public one.
+  perfect-memory-research holds its own `@duckdb/node-bindings` and takes
+  `@duckdb/node-api` from the public registry. Its own package is so not
+  published, or gets another scope.
+- **A member that depends on a private package names our registry for its
+  scope,** in its own `.npmrc`. A push is refused where it does not, because the
+  member would not install alone.
+- **npm writes our registry's address into the lockfile for each package of
+  ours.** So the address of the registry has to last.
 
 ### What an install from outside gets
 
@@ -561,7 +567,7 @@ of its dependencies resolves to. Inside the polyrepo a member gets exactly that,
 it does when it is cloned alone.
 
 - **The lockfile is the member's own,** in the form its package manager writes.
-  pgit reads it and never writes it.
+  polypack reads it and never writes it.
 - **A member decides for its own packages,** and for the third-party packages they
   reach. Two members can hold different versions of one third-party package. They
   can also give the same version of it different dependencies.
@@ -583,7 +589,7 @@ it does when it is cloned alone.
   out from the member commits and recorded nowhere else.
 
 A change to the toolchain coordinate is a new polycommit too. A new Node or a new
-pgit changes the inputs of every member, and they are built again when next
+polypack changes the inputs of every member, and they are built again when next
 needed. A new builder image changes the inputs of the members that compile native
 code for its platform.
 
@@ -607,9 +613,6 @@ withdrawn from the public registry.
   holds for a dependency that a developer has added and not yet pushed.
 - **The build service asks by checksum, never by name.** So no name can be
   answered with the wrong package there.
-- **The registry and the build service keep third-party files in one store.** What
-  the registry fetched from the public registry for a name is kept there for
-  good too.
 - **A package of ours from outside the polyrepo is given to those who may read it
   in the registry,** and to nobody else.
 - **What an install script fetches for itself is not kept.**
@@ -621,7 +624,7 @@ withdrawn from the public registry.
 A package can be ours and still come from a repository that is not a member. To the
 polyrepo it is a third-party package.
 
-- **Its own repository builds and publishes it,** by its own means. pgit neither
+- **Its own repository builds and publishes it,** by its own means. polypack neither
   builds it nor gives it a version.
 - **A member declares a range for it, and the member's lockfile pins it,** like any
   third-party package. No path leads to its repository.
@@ -683,7 +686,7 @@ has the same content as the snapshot it was created from, so it has the same map
   would not be the one tested, and the build service would need to commit to every
   repository.
 - **A git tag in the member as the trigger for publishing.** Publishing is asked for
-  through pgit and recorded where every developer can see it. A tag in a member is
+  through polypack and recorded where every developer can see it. A tag in a member is
   invisible to everyone who lacks that member's source.
 - **Snapshot names taken from the member's commit.** One commit can build to
   different content under a different toolchain or a changed dependency, and the
@@ -709,7 +712,7 @@ has the same content as the snapshot it was created from, so it has the same map
   compiled or tested. But a package whose native code fits one line of Node would
   lose its users on every other line.
 - **Node headers that a member names and the build service fetches before a
-  build,** like third-party packages. A member would keep its own pins. But pgit
+  build,** like third-party packages. A member would keep its own pins. But polypack
   would need a declaration of its own to read them from.
 - **A native compiler that is not recorded.** A builder would have whatever it has.
   But a dropped snapshot could not be made again to the recorded bytes once a
@@ -720,10 +723,12 @@ has the same content as the snapshot it was created from, so it has the same map
   together on.
 - **Third-party packages kept nowhere of ours.** Nothing would be stored. But every
   old build would depend on the public registry keeping every version.
-- **A registry without an upstream,** which holds packages of ours only. No name
-  could ever be passed on by mistake. But a member could send it scopes only, so
-  a member cloned alone could not get a private package without a scope.
-- **Placing a private package without a scope through pgit alone.** The registry
+- **A registry that answers every name,** which passes every name that is not
+  ours on to the public registry and keeps what it gets. A member could send all
+  its names to it, and a private package could do without a scope. It worked
+  when it was tried with the registry's own code. But the registry would stand
+  between every member and the public registry, for every install.
+- **Placing a private package without a scope through polypack alone.** The registry
   would stay as it was. But a member that needs such a package would not install
   when it is cloned alone.
 - **A developer's machine building what others install.** Its toolchain is not
@@ -741,12 +746,12 @@ has the same content as the snapshot it was created from, so it has the same map
   anyone who may commit to the member, would send code out for good.
 - **The releasing group approving a package's first public version.** A member's
   owners would depend on that group to bring out their own product.
-- **A scope that pgit asks for,** on every internal name or on every private one.
-  A stock package manager could then send our names to our registry by their
-  scope alone. But it would rename products that are known by their names, and a
-  name is a marketing and packaging choice.
+- **A scope on every internal name, or on every private one.** A stock package
+  manager could then send all our names to our registry by their scope alone.
+  But it would rename products that are known by their names. Only a private
+  package that another member depends on needs one.
 - **A list of our scopes in the meta-repository,** with a push refused under any
-  other scope. A stranger could then own no scope that we publish under. But pgit
+  other scope. A stranger could then own no scope that we publish under. But polypack
   would decide what a package may be called.
 - **A range where a package says `workspace:*`.** Each package would keep its own
   number, and fewer versions would be made. But the published package would say

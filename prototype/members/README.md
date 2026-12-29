@@ -3,9 +3,12 @@
 This prototype runs the rules of `builds.spec.md` and `workspace-root.spec.md` on real
 repositories, with real npm lockfiles and real third-party packages.
 
+It tries polypack's part of the design, the tool that knows packages. pgit, which
+knows git, is not in it.
+
 Each member is an ordinary repository: its own lockfile, written by its own package
 manager, its own compiler, its own `build` script. `engine.mjs` is a small stand-in
-for pgit. It installs each member from the member's own lockfile, links the internal
+for polypack. It installs each member from the member's own lockfile, links the internal
 packages in, and decides when a member's own script runs. `run.mjs` plays the
 situations.
 
@@ -110,7 +113,7 @@ The lockfiles disagree on purpose. `a` and `b` hold different versions of `nanoi
   it only through others. Nothing stops at a reader whose own packages came out the
   same, because the members above it read the changed package too.
 - **A build has to write only what git ignores.** Otherwise building changes what the
-  member is made of. And pgit has to keep the list of the files a build wrote, so
+  member is made of. And polypack has to keep the list of the files a build wrote, so
   that a fetched build can take their place.
 - **A package with an install script cannot share its files.** The script of
   `esbuild` replaces one of them. Such a package gets a copy in every tree.
@@ -267,7 +270,7 @@ editor does. One server, the one of `a`, serves all six members.
   editor reads built declarations, and none are there.
 - **Once the builds are fetched, no file shows an error,** with no script run: 7
   files in six members, across three compilers and two package managers.
-- **pgit made nothing for it.** The workspace root holds no `tsconfig.json`, and no
+- **polypack made nothing for it.** The workspace root holds no `tsconfig.json`, and no
   member holds a file that git does not ignore.
 - **Go to definition leads to source where the member's build writes declaration
   maps,** and to the built declarations where it does not. `mem` writes them and `b`
@@ -284,7 +287,7 @@ workspace, as in the repository alone. The workspace holds `mem` and `app` as so
 
 - **`pnpm add` and `npm install <package>` change the member's `package.json` and
   lockfile,** and nothing else that git sees.
-- **The package manager can leave a copy from the registry where pgit's link to an
+- **The package manager can leave a copy from the registry where polypack's link to an
   internal package was.** Which command does it differs:
 
   | Run by hand | pnpm 10 | pnpm 12 | npm 11 |
@@ -349,7 +352,7 @@ of one member". It uses `mem`.
 - `@poly/bench` names `@poly/numeric` with `workspace:*` and is private. It is in no
   group.
 
-For this part the stand-in got `pgit publish` for a member and `pgit version`. A
+For this part the stand-in got `ppack publish` for a member and `ppack version`. A
 number is now given by the rules of `versioning.spec.md`: the declared one where it
 is free, and otherwise the next free patch number.
 
@@ -362,7 +365,7 @@ is free, and otherwise the next free patch number.
 2. **A push is refused where a group declares two versions.** The refusal names
    every package of the group with its number. A private package declares what it
    likes.
-3. **`pgit version` raises a group together,** whichever of its packages is named.
+3. **`ppack version` raises a group together,** whichever of its packages is named.
    - Only the `package.json` files change. pnpm's lockfile holds no number of the
      member's own packages, so nothing is refused at a push.
    - An exact number is written into every package of the group. That is the way
@@ -372,7 +375,7 @@ is free, and otherwise the next free patch number.
    `@poly/numeric` changes, 1.0.0 is taken, and both packages are published at
    1.0.1. `@poly/mem` has the content it had at 1.0.0. `@poly/text` is not
    published.
-5. **pgit writes the number in.** pnpm packed `@poly/mem` as 1.0.0 naming
+5. **polypack writes the number in.** pnpm packed `@poly/mem` as 1.0.0 naming
    `@poly/numeric` 1.0.0, which is what the source declares. The published package
    is 1.0.1 and names `@poly/numeric` 1.0.1.
    - Every other file is byte for byte what pnpm packed, and in `package.json`
@@ -419,7 +422,7 @@ Counted in our repositories on 2026-12-18, without network:
 
 - **perfect-memory:** 66 published packages. 65 are one group, through 249
   `workspace:*` dependencies. 52 of them declare 1.0.0 and 13 declare 0.0.1, so a
-  push is refused as it stands. `pgit version`, given one of them and `1.0.0`,
+  push is refused as it stands. `ppack version`, given one of them and `1.0.0`,
   writes one number into all 65.
 - **perfect-memory-research:** 79 published packages, 78 in one group. They declare
   four versions. One is `@duckdb/node-bindings` at 1.5.5-r.4, a number that follows
@@ -445,7 +448,7 @@ Counted in our repositories on 2026-12-18, without network:
 - **`workspace:~`, an exact `workspace:1.2.3`, and an alias.**
 - **A group that holds per-platform packages,** as perfect-memory's does.
 - **A package that leaves a group or joins one** after numbers are taken.
-- **`pgit release`, the public registry, and the rule that only a tested polycommit
+- **`ppack release`, the public registry, and the rule that only a tested polycommit
   is published.**
 - **A lockstep group in a member that uses npm,** which says it with an exact
   version. It was tried by hand only, with npm 11.21.3 and a registry address that
@@ -458,7 +461,11 @@ Counted in our repositories on 2026-12-18, without network:
 
 ## Names, and a registry that answers every name
 
-The part `names` tries what `versioning.spec.md` says under "Names". Three members
+The design has since given this up. Our registry answers only our names, and a
+package that another member depends on, and that is not public, has a scope. This
+part still runs, and shows what was tried.
+
+The part `names` tries what `versioning.spec.md` said under "Names" on 2026-12-18. Three members
 come in. The package of `words` is `plain-words`: it has no scope and is not public.
 `reader` uses npm and `tally` uses pnpm, and both depend on it. Each says `registry=`
 ours in its own `.npmrc`, so every name it asks for goes to the stand-in's registry
@@ -509,7 +516,7 @@ What this part does not cover:
 - **A list of packages given as a pattern, for npm,** such as `packages/*`.
 - **Install scripts that compile,** and the script npm runs by default for a package
   with a `binding.gyp`.
-- **Install scripts of a member's own packages.** No fixture has one. pgit runs
+- **Install scripts of a member's own packages.** No fixture has one. polypack runs
   none, and a package manager run alone would.
 - **CI together with the channels.** There is a polycommit here and no hot or cold
   tip. `prototype/reverts/` has the tips and no builds.
