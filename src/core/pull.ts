@@ -6,7 +6,8 @@ import { resolveMemberPath } from "./paths.js";
 /**
  * What a pull did with one member.
  *
- * - `pulled`: its branch was moved forward to what its upstream has.
+ * - `pulled`: its branch now holds everything its upstream has. It was moved
+ *   forward, or, where it had commits of its own, merged.
  * - `current`: its branch already held everything its upstream has.
  * - `skipped`: there is nothing to pull it from.
  * - `failed`: its upstream has commits that could not be taken.
@@ -20,6 +21,8 @@ export interface PullResult {
   from?: string;
   to?: string;
   commits?: number;
+  /** For `pulled`: how many commits of its own the branch was merged with; absent where it was only moved forward. */
+  mergedWith?: number;
   /** For `current`: how many commits of its own the branch has that are not pushed. */
   ahead?: number;
   /** For `skipped` and `failed`: why. */
@@ -31,9 +34,11 @@ const lastLine = (text: string): string => text.split("\n").filter(Boolean).pop(
 /**
  * Pull one member from the upstream of the branch it is on.
  *
- * The branch is only ever moved forward. Nothing is merged, rebased or discarded:
- * a member with commits of its own that its upstream lacks is left as it is, and
- * so is one whose uncommitted changes are in the way.
+ * A branch that has nothing of its own is moved forward. One that has commits of
+ * its own is merged with its upstream, by an ordinary git merge. Nothing is
+ * rebased or discarded, and a member is never left half merged: the merge is
+ * tried without touching the checkout first, and a member whose merge would
+ * conflict is left as it is. So is one whose uncommitted changes are in the way.
  */
 export async function pullMember(root: string, member: MemberConfig): Promise<PullResult> {
   const name = member.path;
@@ -62,18 +67,29 @@ export async function pullMember(root: string, member: MemberConfig): Promise<Pu
   if (counted.exitCode !== 0) return skipped(`the branch that ${branch} follows is not at ${remote}`, { branch });
   const [ahead, behind] = counted.stdout.split(/\s+/).map(Number);
   if (behind === 0) return { member: name, outcome: "current", branch, upstream, ahead };
+
+  const commits = (count: number): string => `${count} commit${count === 1 ? "" : "s"}`;
+  const from = (await git(["rev-parse", "HEAD"], path)).stdout;
   if (ahead > 0) {
-    return failed(`${branch} has ${ahead} commit${ahead === 1 ? "" : "s"} of its own and is ${behind} behind ${upstream}: it needs a merge`, { branch, upstream });
+    // Tried on git's objects alone: the checkout is touched only by a merge that goes through.
+    const tried = await git(["merge-tree", "--write-tree", "--name-only", "HEAD", "@{upstream}"], path);
+    if (tried.exitCode === 1) {
+      const files = tried.stdout.split("\n\n")[0].split("\n").slice(1).filter(Boolean);
+      const where = files.length > 3 ? `${files.slice(0, 3).join(", ")} and ${files.length - 3} more` : files.join(", ");
+      return failed(`${branch} has ${commits(ahead)} of its own, which conflict with ${commits(behind)} from ${upstream} in ${where}: merge it by hand`, { branch, upstream });
+    }
+    if (tried.exitCode !== 0) return failed(`could not try the merge of ${branch} with ${upstream}: ${lastLine(tried.stderr)}`, { branch, upstream });
   }
 
-  const from = (await git(["rev-parse", "HEAD"], path)).stdout;
-  const moved = await git(["merge", "--ff-only", "@{upstream}"], path);
+  const moved = await git(["merge", ahead > 0 ? "--no-edit" : "--ff-only", "@{upstream}"], path);
   if (moved.exitCode !== 0) {
+    // Whatever stopped it, the member is put back as it was.
+    if ((await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], path)).exitCode === 0) await git(["merge", "--abort"], path);
     const inTheWay = /would be overwritten/.test(moved.stderr);
-    return failed(inTheWay ? `changes in its working folder are in the way of ${behind} commit${behind === 1 ? "" : "s"} from ${upstream}` : lastLine(moved.stderr), { branch, upstream });
+    return failed(inTheWay ? `changes in its working folder are in the way of ${commits(behind)} from ${upstream}` : lastLine(moved.stderr || moved.stdout), { branch, upstream });
   }
   const to = (await git(["rev-parse", "HEAD"], path)).stdout;
-  return { member: name, outcome: "pulled", branch, upstream, from, to, commits: behind };
+  return { member: name, outcome: "pulled", branch, upstream, from, to, commits: behind, ...(ahead > 0 ? { mergedWith: ahead } : {}) };
 }
 
 /**

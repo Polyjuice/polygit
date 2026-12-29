@@ -10,7 +10,7 @@ const plural = (count: number, word: string): string => `${count} ${word}${count
 function describe(result: PullResult): string {
   switch (result.outcome) {
     case "pulled":
-      return `${result.member}: ${result.branch} ${short(result.from)}..${short(result.to)} (${plural(result.commits ?? 0, "commit")} from ${result.upstream})`;
+      return `${result.member}: ${result.branch} ${short(result.from)}..${short(result.to)} (${plural(result.commits ?? 0, "commit")} from ${result.upstream}${result.mergedWith ? `, merged with ${plural(result.mergedWith, "commit")} of its own` : ""})`;
     case "current":
       return `${result.member}: ${result.branch}${result.ahead ? ` (${plural(result.ahead, "commit")} of its own, not pushed)` : ""}`;
     default:

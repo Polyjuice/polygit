@@ -36,19 +36,58 @@ describe("polygit pull (local bare origins only)", () => {
     expect(result.stdout).toContain("1 pulled, 1 already up to date, 0 with nothing to pull from, 0 not pulled");
   });
 
-  it("does not merge: a member with commits of its own is left as it is, and the others are still pulled", async () => {
+  it("merges a member that has commits of its own with what its origin has", async () => {
     fixture = await createPolyrepoFixture({ memberNames: ["app", "lib"] });
     await polygitOk(["init"], { cwd: fixture.root });
-    await pushElsewhere("app", { "later.txt": "from elsewhere\n" });
+    const theirs = await pushElsewhere("app", { "later.txt": "from elsewhere\n" });
     const own = await addAndCommit(fixture.members.app, { "mine.txt": "local work\n" }, "Local work");
+    const newerLib = await pushElsewhere("lib", { "later.txt": "from elsewhere\n" });
+
+    const result = await polygitOk(["pull"], { cwd: fixture.root });
+
+    const parents = (await gitOk(["rev-list", "--parents", "-n", "1", "HEAD"], fixture.members.app)).split(" ").slice(1);
+    expect(parents).toEqual([own, theirs]);
+    expect(await readFile(join(fixture.members.app, "later.txt"), "utf8")).toBe("from elsewhere\n");
+    expect(await readFile(join(fixture.members.app, "mine.txt"), "utf8")).toBe("local work\n");
+    expect(await gitOk(["status", "--porcelain"], fixture.members.app)).toBe("");
+    expect(await getHead(fixture.members.lib)).toBe(newerLib);
+    expect(result.stdout).toMatch(/Pulled \(2\):\n\s+\.\/app: main \w{7}\.\.\w{7} \(1 commit from origin\/main, merged with 1 commit of its own\)/);
+    // The merge is made in the member and stays there: nothing is pushed.
+    expect(await gitOk(["rev-parse", "main"], fixture.origins.app)).toBe(theirs);
+  });
+
+  it("does not start a merge that would conflict: the member is left exactly as it was, and the others are still pulled", async () => {
+    fixture = await createPolyrepoFixture({ memberNames: ["app", "lib"] });
+    await polygitOk(["init"], { cwd: fixture.root });
+    await pushElsewhere("app", { "README.md": "# app, changed elsewhere\n" });
+    const own = await addAndCommit(fixture.members.app, { "README.md": "# app, changed here\n" }, "Local work");
+    await writeFile(join(fixture.members.app, "notes.txt"), "not committed\n");
     const newerLib = await pushElsewhere("lib", { "later.txt": "from elsewhere\n" });
 
     const result = await polygit(["pull"], { cwd: fixture.root });
 
     expect(result.exitCode).toBe(1);
     expect(await getHead(fixture.members.app)).toBe(own);
+    expect(await readFile(join(fixture.members.app, "README.md"), "utf8")).toBe("# app, changed here\n");
+    expect(await gitOk(["status", "--porcelain"], fixture.members.app)).toBe("?? notes.txt");
     expect(await getHead(fixture.members.lib)).toBe(newerLib);
-    expect(result.stdout).toMatch(/NOT pulled \(1\):\n\s+\.\/app: main has 1 commit of its own and is 1 behind origin\/main: it needs a merge/);
+    expect(result.stdout).toMatch(/NOT pulled \(1\):\n\s+\.\/app: main has 1 commit of its own, which conflict with 1 commit from origin\/main in README\.md: merge it by hand/);
+  });
+
+  it("does not merge over uncommitted changes that are in the way, and keeps them", async () => {
+    fixture = await createPolyrepoFixture({ memberNames: ["app"] });
+    await polygitOk(["init"], { cwd: fixture.root });
+    await pushElsewhere("app", { "src/index.ts": "export const name = \"changed elsewhere\";\n" });
+    const own = await addAndCommit(fixture.members.app, { "mine.txt": "local work\n" }, "Local work");
+    await writeFile(join(fixture.members.app, "src/index.ts"), "export const name = \"not committed\";\n");
+
+    const result = await polygit(["pull"], { cwd: fixture.root });
+
+    expect(result.exitCode).toBe(1);
+    expect(await getHead(fixture.members.app)).toBe(own);
+    expect(await readFile(join(fixture.members.app, "src/index.ts"), "utf8")).toBe("export const name = \"not committed\";\n");
+    expect((await gitOk(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], fixture.members.app).catch(() => "none"))).toBe("none");
+    expect(result.stdout).toMatch(/\.\/app: changes in its working folder are in the way of 1 commit from origin\/main/);
   });
 
   it("keeps uncommitted changes: beside the incoming commits they stay, and in their way they stop the pull", async () => {

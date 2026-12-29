@@ -146,22 +146,26 @@ Pull every member from the upstream of the branch it is on.
 pgit pull
 ```
 
-Each member is fetched from its own remote, and its branch is moved forward to
-what its upstream has. The members are pulled several at a time, and one that
-cannot be pulled does not hold up the others. The report lists every member under
-one of four headings:
+Each member is fetched from its own remote, and its branch is brought up to what
+its upstream has. The members are pulled several at a time, and one that cannot be
+pulled does not hold up the others. The report lists every member under one of
+four headings:
 
 | Heading | Meaning |
 |---|---|
-| Pulled | the branch was moved forward |
+| Pulled | the branch was moved forward, or merged with its upstream |
 | Already up to date | the upstream had nothing new |
 | Nothing to pull from | the member is not on a branch, its branch follows no branch of a remote, or it has no origin |
 | NOT pulled | the upstream has commits that could not be taken; the exit status is then nonzero |
 
-A pull only ever moves a branch forward. It does not merge, rebase or discard:
+A pull never rebases and never discards anything:
 
-- A member with commits of its own that its upstream lacks is left as it is. Merge
-  it by hand.
+- A member with nothing of its own is moved forward.
+- A member with commits of its own is merged with its upstream, by an ordinary git
+  merge. The merge commit is made in that member and is not pushed.
+- A merge that would conflict is not started. pgit tries it first without touching
+  the checkout (this needs git 2.38 or newer), names the files that conflict, and
+  leaves the member as it is. Merge it by hand.
 - Uncommitted changes are kept. Where they are in the way of an incoming commit,
   that member is left as it is.
 
