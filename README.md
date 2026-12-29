@@ -69,10 +69,18 @@ metadata and any completed clones. After resolving the issue, retry with
 Initialize a polygit repository.
 
 ```bash
-pgit init [--name <name>]
+pgit init [--name <name>] [member...]
 ```
 
 Creates a `.polygit/` directory that tracks the state of all member repositories.
+
+Without names, every git repository directly in the directory becomes a member.
+With names, exactly those folders do. Name them where the directory also holds
+second checkouts of a repository, or repositories that are not part of the polyrepo:
+
+```bash
+pgit init burpanet flow rescriber
+```
 
 ### status
 
@@ -129,6 +137,40 @@ pgit checkout <ref> --offline  # Fail if a repo or commit is unavailable locally
 `--offline` disables member cloning and fetching. The target metadata ref must
 already be available locally in either mode. Member revisions must have been
 published to their recorded origins before another machine can restore them.
+
+### pull
+
+Pull every member from the upstream of the branch it is on.
+
+```bash
+pgit pull
+```
+
+Each member is fetched from its own remote, and its branch is moved forward to
+what its upstream has. The members are pulled several at a time, and one that
+cannot be pulled does not hold up the others. The report lists every member under
+one of four headings:
+
+| Heading | Meaning |
+|---|---|
+| Pulled | the branch was moved forward |
+| Already up to date | the upstream had nothing new |
+| Nothing to pull from | the member is not on a branch, its branch follows no branch of a remote, or it has no origin |
+| NOT pulled | the upstream has commits that could not be taken; the exit status is then nonzero |
+
+A pull only ever moves a branch forward. It does not merge, rebase or discard:
+
+- A member with commits of its own that its upstream lacks is left as it is. Merge
+  it by hand.
+- Uncommitted changes are kept. Where they are in the way of an incoming commit,
+  that member is left as it is.
+
+A pull changes no polycommit. Run `pgit commit` afterwards to record where the
+members are now.
+
+This is the pull of a workspace that has no meta-repository to follow: every member
+follows its own origin. In a workspace whose `.polygit` has a remote, `pgit pull`
+refuses. Fetch in `.polygit` and use `pgit checkout <polycommit>` there.
 
 ### branch
 

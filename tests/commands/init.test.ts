@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { access } from "node:fs/promises";
+import { join } from "node:path";
 import {
   createPolyrepoFixture,
   createTestDir,
@@ -61,6 +63,30 @@ describe("polygit init", () => {
 
     expect(state.members["./app"]).toBeDefined();
     expect(state.members["./lib"]).toBeDefined();
+  });
+
+  it("should take only the named folders as members", async () => {
+    const result = await polygitOk(["init", "lib"], { cwd: fixture.root });
+
+    const config = await readPolygitJson<{ members: { path: string }[] }>(
+      fixture.root,
+      "config.json"
+    );
+    const state = await readPolygitJson<{ members: Record<string, unknown> }>(
+      fixture.root,
+      "state.json"
+    );
+    expect(config.members.map((member) => member.path)).toEqual(["./lib"]);
+    expect(Object.keys(state.members)).toEqual(["./lib"]);
+    expect(result.stdout).toContain("1 member(s)");
+  });
+
+  it("should create nothing when a named folder is not a git repository", async () => {
+    const result = await polygit(["init", "lib", "missing"], { cwd: fixture.root });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("'missing' is not a git repository");
+    await expect(access(join(fixture.root, ".polygit"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("should handle directory with no git repos", async () => {

@@ -1,4 +1,4 @@
-import { command, option, string, optional } from "cmd-ts";
+import { command, option, restPositionals, string, optional } from "cmd-ts";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { POLYGIT, findPolygitRoot } from "../core/paths.js";
@@ -29,8 +29,13 @@ export const initCommand = command({
       short: "n",
       description: "Name for this polyrepo (defaults to directory name)",
     }),
+    only: restPositionals({
+      type: string,
+      displayName: "member",
+      description: "Folders to take as members (defaults to every git repository in this directory)",
+    }),
   },
-  handler: async ({ name }) => {
+  handler: async ({ name, only }) => {
     const cwd = process.cwd();
 
     // Check if already initialized
@@ -38,6 +43,18 @@ export const initCommand = command({
     if (existing && existing.root === cwd) {
       console.error("Error: polygit already initialized in this directory");
       process.exit(1);
+    }
+
+    // Named members are checked before anything is created: a folder can be a
+    // second checkout or a repository that is not part of this polyrepo, so where
+    // names are given, exactly those are taken.
+    const named = only.map((entry) => entry.replace(/^\.\//, "").replace(/\/+$/, ""));
+    for (const entry of named) {
+      const isName = entry !== "" && !entry.includes("/") && !entry.startsWith(".") && entry !== "node_modules";
+      if (!isName || !(await stat(join(cwd, entry)).then((found) => found.isDirectory(), () => false)) || !(await isGitRepo(join(cwd, entry)))) {
+        console.error(`Error: '${entry}' is not a git repository directly in this directory`);
+        process.exit(1);
+      }
     }
 
     const polyrepoName = name ?? basename(cwd);
@@ -53,7 +70,7 @@ export const initCommand = command({
 
     // Scan for member repos
     const members: MemberConfig[] = [];
-    const entries = await readdir(cwd);
+    const entries = named.length ? [...new Set(named)].sort() : await readdir(cwd);
 
     for (const entry of entries) {
       // Skip hidden directories and common non-repo directories
