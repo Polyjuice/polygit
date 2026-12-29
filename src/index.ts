@@ -7,6 +7,7 @@ import { statusCommand } from "./commands/status.js";
 import { commitCommand } from "./commands/commit.js";
 import { checkoutCommand } from "./commands/checkout.js";
 import { pullCommand } from "./commands/pull.js";
+import { orderCommand } from "./commands/order.js";
 import { branchCommand } from "./commands/branch.js";
 import { logCommand } from "./commands/log.js";
 import { worktreeCommand } from "./commands/worktree.js";
@@ -23,6 +24,7 @@ const app = subcommands({
     commit: commitCommand,
     checkout: checkoutCommand,
     pull: pullCommand,
+    order: orderCommand,
     branch: branchCommand,
     log: logCommand,
     worktree: worktreeCommand,

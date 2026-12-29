@@ -176,6 +176,37 @@ This is the pull of a workspace that has no meta-repository to follow: every mem
 follows its own origin. In a workspace whose `.polygit` has a remote, `pgit pull`
 refuses. Fetch in `.polygit` and use `pgit checkout <polycommit>` there.
 
+### order
+
+Show which member reads which, and the order the members build in.
+
+```bash
+pgit order
+```
+
+It reads what the members themselves say, each time it runs, and keeps no record.
+It changes nothing and builds nothing.
+
+- **A member's packages** are its root, where the root has a `package.json`, and
+  the folders in the list that its own package manager reads: `workspaces` in the
+  root `package.json`, or `packages` in `pnpm-workspace.yaml`. Patterns are
+  followed. A folder that is not listed is not a package.
+- **A member reads another** when one of its packages names one of the other's
+  packages among its dependencies, of any kind. A dependency stated by path, such
+  as `file:../burpanet/burpanetjs`, is followed into the member the path leads to.
+  Any other is followed by its name.
+- **The order** is given in steps. The members of one step read nothing of each
+  other and can build at the same time.
+- **A circle** is a set of members that read each other, so that none could be
+  built first. It is shown as one step, and the exit status is then nonzero.
+
+The report also lists what it could not follow: a name that more than one member
+holds, a path that leads to no member, and the members that hold no package.
+
+It does not read lockfiles, so a package of another member that only a third-party
+package asks for is not seen. It does not read paths in other configuration, such
+as `paths` in a `tsconfig.json`.
+
 ### branch
 
 Manage branches across all repos.
